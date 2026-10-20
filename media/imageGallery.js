@@ -17,6 +17,24 @@
   const persistedGalleryState = readPersistedGalleryState();
 
   let galleryImages = [];
+  let galleryDataReceived = false;
+
+  /**
+   * Builds the centered empty-state markup.
+   * @param {boolean} filteredOut True when images exist but none match the filters.
+   * @returns {string} HTML markup.
+   */
+  function buildGalleryEmptyStateMarkup(filteredOut) {
+    const title = filteredOut ? 'No matching images' : 'No images found';
+    const subtitle = filteredOut
+      ? 'No image matches the current filters.'
+      : 'This folder does not contain any supported image.';
+    return '<div class="gallery-empty"><div class="gallery-empty-icon" aria-hidden="true">'
+      + '<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">'
+      + '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg></div>'
+      + '<p class="gallery-empty-title">' + title + '</p>'
+      + '<p class="gallery-empty-subtitle">' + subtitle + '</p></div>';
+  }
   let selectedIndexes = [];
   let currentFilterTypes = persistedGalleryState.filterTypes;
   let currentSearchQuery = persistedGalleryState.searchQuery;
@@ -1532,9 +1550,7 @@
 
     const remainingVisibleCount = grid.querySelectorAll('.gallery-item').length;
     if (remainingVisibleCount === 0) {
-      grid.innerHTML = galleryImages.length === 0
-        ? '<div class="gallery-empty"><p>No images found in this folder.</p></div>'
-        : '<div class="gallery-empty"><p>No images match the current filters.</p></div>';
+      grid.innerHTML = buildGalleryEmptyStateMarkup(galleryImages.length > 0);
       applyThumbSizeToGrid();
     }
 
@@ -1645,14 +1661,14 @@
     }
 
     if (galleryImages.length === 0) {
-      grid.innerHTML = '<div class="gallery-empty"><p>No images found in this folder.</p></div>';
+      grid.innerHTML = galleryDataReceived ? buildGalleryEmptyStateMarkup(false) : '';
       applyThumbSizeToGrid();
       scheduleNavigationOrderSync();
       return;
     }
 
     if (images.length === 0) {
-      grid.innerHTML = '<div class="gallery-empty"><p>No images match the current filters.</p></div>';
+      grid.innerHTML = buildGalleryEmptyStateMarkup(true);
       applyThumbSizeToGrid();
       scheduleNavigationOrderSync();
       return;
@@ -2169,6 +2185,8 @@
         const previousGallerySignature = buildGalleryDataSignature(galleryImages);
         const nextGallerySignature = buildGalleryDataSignature(msg.images);
         const galleryDataChanged = previousGallerySignature !== nextGallerySignature;
+        const isFirstGalleryData = !galleryDataReceived;
+        galleryDataReceived = true;
         galleryImages = msg.images;
         lastNavigationOrderSignature = '';
         activeDuplicateGroupKey = '';
@@ -2181,7 +2199,7 @@
         }
         selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
         localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
-        if (galleryDataChanged) {
+        if (galleryDataChanged || isFirstGalleryData) {
           if (document.readyState === 'complete' || document.readyState === 'interactive') {
             scheduleGalleryRefresh();
             scheduleNavigationOrderSync(true);
