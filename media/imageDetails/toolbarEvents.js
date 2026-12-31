@@ -23,8 +23,7 @@ bindClickAction(customBackgroundToggleButton, () => {
 });
 
 bindClickAction(antialiasingToggleButton, () => {
-  antialiasingEnabled = !antialiasingEnabled;
-  updateAntialiasingToggleUi();
+  setAntialiasingEnabled(!antialiasingEnabled);
 });
 
 bindClickAction(rotateLeftButton, () => {

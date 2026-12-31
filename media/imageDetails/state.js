@@ -105,6 +105,7 @@ const INFO_OVERLAY_STORAGE_KEY = 'imageDetails.infoOverlayVisible';
 const INFO_OVERLAY_POSITION_STORAGE_KEY = 'imageDetails.infoOverlayPosition';
 const COMPARE_DIFF_SENSITIVITY_STORAGE_KEY = 'imageDetails.compareDiffSensitivity';
 const CUSTOM_BACKGROUND_ENABLED_STORAGE_KEY = 'imageDetails.customBackgroundEnabled';
+const ANTIALIASING_ENABLED_STORAGE_KEY = 'imageDetails.antialiasingEnabled';
 const DEFAULT_COMPARE_DIFF_SENSITIVITY = 10;
 const COMPARE_DIFF_SLIDER_DELAY_MS = 150;
 const AUTO_CROP_BORDER_COLOR_TOLERANCE = 12;

@@ -209,6 +209,7 @@ initializeEditPersistenceSettingsFromDom();
 initializeGalleryNavigationFromDom();
 initializeCompareDiffSettingsFromDom();
 initializeCustomBackgroundToggleState();
+initializeAntialiasingState();
 initializeInfoOverlayVisibility();
 initializeInfoOverlayPosition();
 initializeIcoGallery();

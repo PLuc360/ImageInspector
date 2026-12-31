@@ -92,6 +92,19 @@ function initializeCustomBackgroundToggleState() {
 }
 
 /**
+ * Restores the anti-aliasing state from local storage.
+ */
+function initializeAntialiasingState() {
+  try {
+    antialiasingEnabled = toBooleanFlag(localStorage.getItem(ANTIALIASING_ENABLED_STORAGE_KEY) ?? 'false', false);
+  } catch {
+    // Ignore storage errors and keep default value.
+  }
+
+  updateAntialiasingToggleUi();
+}
+
+/**
  * Initializes edit persistence behavior from webview data attributes.
  */
 function initializeEditPersistenceSettingsFromDom() {
@@ -222,6 +235,22 @@ function updateAntialiasingToggleUi() {
   antialiasingToggleButton.setAttribute('aria-pressed', antialiasingEnabled ? 'true' : 'false');
   antialiasingToggleButton.setAttribute('aria-label', nextLabel);
   antialiasingToggleButton.setAttribute('title', nextLabel);
+}
+
+/**
+ * Enables or disables anti-aliasing and persists the current choice.
+ *
+ * @param {boolean} isEnabled Whether anti-aliasing should be enabled.
+ */
+function setAntialiasingEnabled(isEnabled) {
+  antialiasingEnabled = isEnabled;
+  updateAntialiasingToggleUi();
+
+  try {
+    localStorage.setItem(ANTIALIASING_ENABLED_STORAGE_KEY, String(antialiasingEnabled));
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 /**

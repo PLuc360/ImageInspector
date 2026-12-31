@@ -111,6 +111,7 @@ Webview shortcut:
 - Panning when zoom exceeds visible area
 - Rectangle-based zoom selection
 - Fit / Reset 100%
+- Anti-aliasing toggle, remembered from one image to the next
 
 ### Editing tools
 
@@ -369,6 +370,7 @@ Raccourcis dans le webview:
 - Pan (déplacement) dans l'image quand le zoom dépasse la zone visible
 - Zoom de sélection via rectangle
 - Fit / Reset 100%
+- Activation de l'anticrénelage, mémorisée d'une image à l'autre
 
 ### Outils d'édition
 
