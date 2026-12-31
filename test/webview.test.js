@@ -43,6 +43,16 @@ function runInPage(html, pageFunction) {
     window.acquireVsCodeApi = () => ({ postMessage: (message) => sentMessages.push(message), setState() {}, getState() {} });`;
   const run = `const helpers = {
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      // Workers run in real time, so give them some while the virtual clock is held by this thread.
+      runWorkers: async () => {
+        for (let turn = 0; turn < 20; turn += 1) {
+          let work = 0;
+          for (let step = 0; step < 3e7; step += 1) {
+            work += step;
+          }
+          await helpers.sleep(work > 0 ? 10 : 0);
+        }
+      },
       post: (message) => window.postMessage(message, '*'),
       names: () => [...document.querySelectorAll('.gallery-item')].map((item) => item.dataset.name),
       image: (name, width) => ({ src: '', thumbUrl: '', filePath: '/g/' + name, name, type: width ? 'PNG' : 'Loading...',
@@ -74,7 +84,7 @@ function runInPage(html, pageFunction) {
     .replace('</body>', () => `<script>${run}</script></body>`));
 
   const { stdout } = spawnSync(browserPath, [
-    '--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(workDirectory, 'profile')}`,
+    '--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--no-first-run', `--user-data-dir=${path.join(workDirectory, 'profile')}`,
     '--virtual-time-budget=15000', '--dump-dom', pathToFileURL(pagePath).href
   ], { encoding: 'utf8', maxBuffer: 1e8, timeout: 60000 });
   const match = /<pre id="test-result">([^<]*)<\/pre>/.exec(stdout ?? '');
@@ -125,6 +135,51 @@ test('the picked color bubble shows for every pick', options, async () => {
   assert.deepEqual(visibility, [true, false, true, false]);
 });
 
+test('unsaved rotations and crops only change the preview', options, async () => {
+  extension.settings.saveEditsToOriginalFile = false;
+  const sizes = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
+    const preview = document.getElementById('preview-image');
+    const states = [[preview.naturalWidth, preview.naturalHeight]];
+    imageTransformOperations.push({ kind: 'crop', left: 0, top: 0, width: 40, height: 20 });
+    document.getElementById('rotate-right').click();
+    await sleep(500);
+    states.push([preview.naturalWidth, preview.naturalHeight]);
+    document.getElementById('transform-undo').click();
+    await sleep(500);
+    states.push([preview.naturalWidth, preview.naturalHeight]);
+    return states;
+  });
+  assert.deepEqual(sizes, [[256, 256], [20, 40], [40, 20]]);
+});
+
+test('side-by-side comparison finds each difference', options, async () => {
+  const labels = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, runWorkers }) => {
+    const preview = document.getElementById('preview-image');
+    const canvas = document.createElement('canvas');
+    canvas.width = preview.naturalWidth;
+    canvas.height = preview.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(preview, 0, 0);
+    const read = () => document.getElementById('compare-diff-index').textContent;
+    const states = [];
+    post({ type: 'set-compare-image', source: canvas.toDataURL(), label: 'same', mode: 'side-by-side' });
+    await sleep(500);
+    await runWorkers();
+    states.push(read());
+    context.fillStyle = 'red';
+    context.fillRect(5, 5, 12, 12);
+    context.fillRect(90, 90, 20, 20);
+    post({ type: 'set-compare-image', source: canvas.toDataURL(), label: 'changed', mode: 'side-by-side' });
+    await sleep(500);
+    await runWorkers();
+    states.push(read());
+    document.getElementById('compare-diff-next').click();
+    states.push(read());
+    return states;
+  });
+  assert.deepEqual(labels, ['0/0', '1/2', '2/2']);
+});
+
 test('structured searches follow metadata updates', options, () => {
   const steps = runInPage(galleryHtml, async ({ sleep, post, names, image, search }) => {
     post({ type: 'gallery-data', images: [image('a.png', 0), image('b.png', 0), image('c.png', 500)] });
@@ -164,6 +219,25 @@ test('deleting sends paths and updates the navigation order', options, () => {
     return [last('remove-image').filePaths, last('update-navigation-order').navigationOrderIndexes];
   });
   assert.deepEqual(result, [['/g/b.png'], [0, 1]]);
+});
+
+test('the gallery reports the last revision it fully received', options, () => {
+  const revisions = runInPage(galleryHtml, async ({ sleep, post, image }) => {
+    const requests = [];
+    const requestOnReturn = async () => {
+      await sleep(100);
+      document.dispatchEvent(new Event('visibilitychange'));
+      requests.push(sentMessages.filter((message) => message.type === 'request-gallery-data').at(-1).revision);
+    };
+    post({ type: 'gallery-data', images: [image('a.png', 0)], revision: 4 });
+    await requestOnReturn();
+    post({ type: 'update-image-meta', index: 0, meta: image('a.png', 50), revision: 5 });
+    await requestOnReturn();
+    post({ type: 'update-image-meta', index: 0, meta: image('a.png', 60), revision: 7 });
+    await requestOnReturn();
+    return requests;
+  });
+  assert.deepEqual(revisions, [4, 5, 5]);
 });
 
 test('images hidden by a filter are deselected', options, () => {

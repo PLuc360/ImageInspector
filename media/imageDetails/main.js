@@ -1,0 +1,298 @@
+/**
+ * Keyboard, messages and initialization. Loaded last.
+ */
+
+window.addEventListener('keydown', (event) => {
+  const key = event.key;
+  const code = event.code;
+  const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
+
+  if (cropMode && key === 'Enter') {
+    event.preventDefault();
+    applyCropDraftSelection();
+    return;
+  }
+
+  if (hasCtrlOrMeta && key.toLowerCase() === 'z' && !event.shiftKey && (cropMode || imageTransformOperations.length > 0 || persistedUndoAvailable)) {
+    event.preventDefault();
+    resetCropOrUndoLastTransform();
+    return;
+  }
+
+  if ((hasCtrlOrMeta && key.toLowerCase() === 'y') || (hasCtrlOrMeta && event.shiftKey && key.toLowerCase() === 'z')) {
+    if (!cropMode && (imageTransformRedoOperations.length > 0 || persistedRedoAvailable)) {
+      event.preventDefault();
+      redoLastTransform();
+      return;
+    }
+  }
+
+  if (pipetteMode && key === 'Escape') {
+    event.preventDefault();
+    setPipetteMode(false);
+    return;
+  }
+
+  if (cropMode && key === 'Escape') {
+    event.preventDefault();
+    setCropMode(false);
+    return;
+  }
+
+  if ((hasCtrlOrMeta && (key === '+' || key === '=' || code === 'NumpadAdd')) || key === '+') {
+    event.preventDefault();
+    applyZoomDelta(ZOOM_STEP);
+    return;
+  }
+
+  if ((hasCtrlOrMeta && (key === '-' || code === 'NumpadSubtract')) || key === '-') {
+    event.preventDefault();
+    applyZoomDelta(-ZOOM_STEP);
+    return;
+  }
+
+  if ((hasCtrlOrMeta && key === '0') || code === 'Digit0' || code === 'Numpad0') {
+    event.preventDefault();
+    resetZoom();
+    return;
+  }
+
+  if (key.toLowerCase() === 'f') {
+    event.preventDefault();
+    setFitMode();
+    return;
+  }
+
+  if (key === 'Escape' && selectionMode) {
+    event.preventDefault();
+    finishSelection();
+    setSelectionMode(false);
+    return;
+  }
+
+  if (!galleryNavigationEnabled || shouldIgnoreGalleryNavigationTarget(event.target)) {
+    return;
+  }
+
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return;
+  }
+
+  if (key === 'ArrowLeft') {
+    event.preventDefault();
+    requestGalleryNavigation('prev');
+    return;
+  }
+
+  if (key === 'ArrowRight') {
+    event.preventDefault();
+    requestGalleryNavigation('next');
+  }
+});
+
+galleryNavPrevButton?.addEventListener('click', () => {
+  if (galleryNavPrevButton instanceof HTMLElement) {
+    showToolbarClickHalo(galleryNavPrevButton);
+  }
+  requestGalleryNavigation('prev');
+});
+
+galleryNavNextButton?.addEventListener('click', () => {
+  if (galleryNavNextButton instanceof HTMLElement) {
+    showToolbarClickHalo(galleryNavNextButton);
+  }
+  requestGalleryNavigation('next');
+});
+
+image?.addEventListener('load', () => {
+  image.setAttribute('draggable', 'false');
+  syncActiveIcoGalleryItemFromImage();
+  syncOverviewMapSource();
+  refreshPipetteImageBuffer();
+  cropDraftBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
+  cropDefaultBounds = cropDefaultBounds ? normalizeCropBounds(cropDefaultBounds) : null;
+  scheduleInitialViewModeDecision();
+  requestOverviewMapViewportUpdate();
+  updateCropModeUi();
+
+  if (isSideBySideCompareActive()) {
+    scheduleCompareDifferenceAnalysis();
+  }
+});
+
+compareImage?.addEventListener('load', () => {
+  compareImage.setAttribute('draggable', 'false');
+  applyCompareSplit();
+
+  if (isSideBySideCompareActive()) {
+    scheduleCompareDifferenceAnalysis();
+  }
+});
+
+window.addEventListener('message', (event) => {
+  const message = event.data;
+  if (!message || typeof message.type !== 'string') {
+    return;
+  }
+
+  switch (message.type) {
+    case 'zoom-in':
+      applyZoomDelta(ZOOM_STEP);
+      break;
+    case 'zoom-out':
+      applyZoomDelta(-ZOOM_STEP);
+      break;
+    case 'zoom-reset':
+      resetZoom();
+      break;
+    case 'zoom-fit':
+      setFitMode();
+      break;
+    case 'set-compare-image':
+      if (typeof message.source === 'string') {
+        if (message.mode === 'side-by-side') {
+          enableSideBySideOnNextComparePick = true;
+          compareViewMode = 'side-by-side';
+        } else if (message.mode === 'split') {
+          enableSideBySideOnNextComparePick = false;
+          compareViewMode = 'split';
+        }
+
+        setComparisonImage(message.source, typeof message.label === 'string' ? message.label : 'Comparison image');
+        updateView();
+      }
+      break;
+    case 'clear-compare-image':
+      clearComparisonImage();
+      break;
+    case 'update-settings':
+      if (message.settings && typeof message.settings === 'object') {
+        applyToolbarPosition(typeof message.settings.toolbarPosition === 'string' ? message.settings.toolbarPosition : 'top');
+        applyThemeAccentRgb(typeof message.settings.themeAccentRgb === 'string' ? message.settings.themeAccentRgb : '');
+        applyPreviewBackgroundRgb(typeof message.settings.previewBackgroundRgb === 'string' ? message.settings.previewBackgroundRgb : '');
+        saveEditsToOriginalFile = toBooleanFlag(
+          message.settings.saveEditsToOriginalFile,
+          saveEditsToOriginalFile
+        );
+        if (Number.isFinite(message.settings.autoCropSensitivity) && cropSensitivityInput) {
+          autoCropColorTolerance = toClampedInteger(message.settings.autoCropSensitivity, 0, 64, autoCropColorTolerance);
+          cropSensitivityInput.value = String(autoCropColorTolerance);
+        }
+        applyLoupeSettings({
+          diameter: message.settings.pipetteLoupeDiameter,
+          virtualResolution: message.settings.pipetteLoupeVirtualResolution,
+          zoomAtMinImageZoom: message.settings.pipetteLoupeZoomAtMinImageZoom,
+          zoomAtMaxImageZoom: message.settings.pipetteLoupeZoomAtMaxImageZoom
+        });
+
+        if (pipetteMode) {
+          refreshPipetteImageBuffer();
+        }
+
+        if (isSideBySideCompareActive()) {
+          scheduleCompareDifferenceAnalysis();
+        }
+      }
+      break;
+    case 'update-gallery-navigation':
+      applyGalleryNavigationState(message.navigation ?? {});
+      break;
+    default:
+      break;
+  }
+});
+
+initializeLoupeSettingsFromDom();
+initializeThemeFromDom();
+initializePreviewBackgroundFromDom();
+initializeEditPersistenceSettingsFromDom();
+initializeGalleryNavigationFromDom();
+initializeCompareDiffSettingsFromDom();
+initializeCustomBackgroundToggleState();
+initializeInfoOverlayVisibility();
+initializeInfoOverlayPosition();
+initializeIcoGallery();
+syncOverviewMapSource();
+if (imageTransformOperations.length > 0) {
+  void applyImageTransformToPreview();
+}
+if (hasComparisonImage()) {
+  setCompareEnabled(true);
+} else {
+  updateCompareControlsUi();
+}
+clearCompareDifferenceOverlay(true);
+if (compareSlider) {
+  compareSlider.value = String(compareSplitPercent);
+}
+updateSelectionModeUi();
+updateCropModeUi();
+updateView();
+
+if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+  refreshPipetteImageBuffer();
+  scheduleInitialViewModeDecision();
+}
+
+preview?.addEventListener('scroll', () => {
+  if (isSideBySideCompareActive()) {
+    renderCompareDifferenceOverlay();
+  }
+
+  requestOverviewMapViewportUpdate();
+  renderCropSelectionBox();
+});
+
+overviewMapImage?.addEventListener('load', () => {
+  requestOverviewMapViewportUpdate();
+});
+
+overviewMapImage?.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) {
+    return;
+  }
+
+  isDraggingOverviewMap = true;
+  overviewMapDragPointerId = event.pointerId;
+  overviewMapImage.setPointerCapture(event.pointerId);
+  centerPreviewFromOverviewPointer(event.clientX, event.clientY);
+  event.preventDefault();
+});
+
+overviewMapImage?.addEventListener('pointermove', (event) => {
+  if (!isDraggingOverviewMap || overviewMapDragPointerId !== event.pointerId) {
+    return;
+  }
+
+  centerPreviewFromOverviewPointer(event.clientX, event.clientY);
+  event.preventDefault();
+});
+
+overviewMapImage?.addEventListener('pointerup', (event) => {
+  endOverviewMapDrag(event.pointerId);
+});
+
+overviewMapImage?.addEventListener('pointercancel', (event) => {
+  endOverviewMapDrag(event.pointerId);
+});
+
+window.addEventListener('resize', () => {
+  if (!infoOverlay) {
+    return;
+  }
+
+  const left = Number.parseFloat(infoOverlay.style.left || '0');
+  const top = Number.parseFloat(infoOverlay.style.top || '0');
+  applyInfoOverlayPosition(left, top);
+
+  if (fitMode) {
+    updateView();
+  } else {
+    requestOverviewMapViewportUpdate();
+    renderCropSelectionBox();
+  }
+  // Redraw difference regions if side-by-side compare is active.
+  if (typeof isSideBySideCompareActive === 'function' && isSideBySideCompareActive()) {
+    renderCompareDifferenceOverlay();
+  }
+});

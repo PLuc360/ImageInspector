@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Images hidden by gallery filters are now removed from the selection, so actions only apply to visible images.
 - Saved edits now keep EXIF data, color profile and density for single-page images. JPEG, lossy WebP and AVIF are saved in high quality, and lossless formats stay lossless. Edited files can be larger than before.
 - VSIX packages are now built per platform: their name and manifest state the target, and they only contain its native binaries.
+- Images are now streamed to Image Details instead of being embedded in the page, which makes large images open several times faster.
+- Image comparison now detects differences in the background, so the interface stays responsive.
+- Returning to a gallery tab no longer reloads all its thumbnails when nothing changed.
+- The undo history of saved edits is now limited to 256 MB in total, dropping the oldest edits first.
+- The gallery disk cache no longer keeps entries for images that were removed from their folder.
 
 ### Fixed
 - Fixed `Backspace`/`Delete` deleting the selected gallery images while typing in the search field or working in another part of VS Code.
@@ -28,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed gallery searches such as `width>1000` not being updated while image metadata loads.
 - Fixed unreadable images staying on `Loading...` and keeping the gallery progress bar active.
 - Fixed previous/next navigation order being wrong after deleting images from the gallery.
+- Fixed the file order inside duplicate groups changing from one scan to another.
 
 ### Security
 - Updated `sharp` to 0.35.6 to fix a high-severity vulnerability.

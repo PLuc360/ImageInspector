@@ -18,6 +18,8 @@
 
   let galleryImages = [];
   let galleryDataReceived = false;
+  /** Revision of the host image list matching `galleryImages`. */
+  let galleryRevision = -1;
 
   /**
    * Builds the centered empty-state markup.
@@ -2191,7 +2193,8 @@
         initializeLazyGalleryImages();
         scheduleNearbyRowPreload();
         if (window.vscodeApi && typeof window.vscodeApi.postMessage === 'function') {
-          window.vscodeApi.postMessage({ type: 'request-gallery-data' });
+          // The host only answers when this copy of the images is outdated.
+          window.vscodeApi.postMessage({ type: 'request-gallery-data', revision: galleryRevision });
         }
       }
     });
@@ -2214,6 +2217,7 @@
         const isFirstGalleryData = !galleryDataReceived;
         galleryDataReceived = true;
         galleryImages = msg.images;
+        galleryRevision = msg.revision;
         lastNavigationOrderSignature = '';
         activeDuplicateGroupKey = '';
         activeDuplicateFocusIndex = 0;
@@ -2244,14 +2248,10 @@
     if (msg.type === 'update-image-meta') {
       const { index, meta } = msg;
       if (typeof index !== 'number' || !meta) return;
-      enqueueMetaUpdate(index, meta);
-    }
-    if (msg.type === 'refresh-gallery') {
-      if (window.vscodeApi && typeof window.vscodeApi.postMessage === 'function') {
-        window.vscodeApi.postMessage({ type: 'request-gallery-data' });
-      } else {
-        scheduleGalleryRefresh();
+      if (msg.revision === galleryRevision + 1) {
+        galleryRevision = msg.revision;
       }
+      enqueueMetaUpdate(index, meta);
     }
     if (msg.type === 'gallery-load-progress') {
       // Only use host progress when no images are known yet; once galleryImages is populated,

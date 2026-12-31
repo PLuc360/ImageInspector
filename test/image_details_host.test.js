@@ -1,0 +1,106 @@
+/**
+ * Tests saved edits on the extension host side: rotation, undo, redo and SVG rewriting.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { after, before, test } = require('node:test');
+const sharp = require('sharp');
+const { EditHistory } = require('../out/editHistory.js');
+const { activateExtension, waitFor } = require('./fake_vscode.js');
+
+const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'image-inspector-details-'));
+let extension;
+
+/** @param {string} name File name. @returns {string} Path inside the work directory. */
+const inWork = (name) => path.join(workDirectory, name);
+
+/**
+ * Sends one message and waits until the page is rendered again.
+ *
+ * @param {object} panel Fake panel.
+ * @param {object} message Webview message.
+ */
+async function sendAndWaitForRender(panel, message) {
+  panel.webview.html = '';
+  panel.receive(message);
+  await waitFor(() => panel.webview.html !== '');
+}
+
+before(() => {
+  extension = activateExtension(inWork('storage'));
+  extension.settings.saveEditsToOriginalFile = true;
+});
+
+after(() => fs.rmSync(workDirectory, { recursive: true, force: true }));
+
+test('saved edits can be undone and redone byte for byte', async () => {
+  const filePath = inWork('image.png');
+  await sharp({ create: { width: 30, height: 20, channels: 3, background: 'red' } }).png().toFile(filePath);
+  const original = fs.readFileSync(filePath);
+  const panel = await extension.openImage(filePath);
+  assert.match(panel.webview.html, /30 × 20/);
+
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  const rotated = fs.readFileSync(filePath);
+  assert.match(panel.webview.html, /20 × 30/);
+  assert.match(panel.webview.html, /data-can-undo-persisted-edit="true"/);
+  assert.match(panel.webview.html, /data-can-redo-persisted-edit="false"/);
+
+  await sendAndWaitForRender(panel, { type: 'undo-image-edit' });
+  assert.ok(fs.readFileSync(filePath).equals(original));
+  assert.match(panel.webview.html, /data-can-undo-persisted-edit="false"/);
+  assert.match(panel.webview.html, /data-can-redo-persisted-edit="true"/);
+
+  await sendAndWaitForRender(panel, { type: 'redo-image-edit' });
+  assert.ok(fs.readFileSync(filePath).equals(rotated));
+});
+
+test('the edit history is bounded per file and in total size', () => {
+  const history = new EditHistory(100);
+  for (let edit = 0; edit < 25; edit += 1) {
+    history.recordEdit('a', Buffer.from([edit]));
+  }
+  let undoCount = 0;
+  for (; history.peek('undo', 'a'); undoCount += 1) {
+    history.recordRestore('undo', 'a', Buffer.alloc(1));
+  }
+  assert.equal(undoCount, 20);
+
+  history.recordEdit('b', Buffer.alloc(90));
+  history.recordEdit('c', Buffer.alloc(200));
+  assert.equal(history.peek('undo', 'b'), undefined);
+  assert.equal(history.peek('undo', 'c').length, 200);
+});
+
+test('images are loaded from their webview URI, refreshed after each edit', async () => {
+  const filePath = inWork('uri #1.png');
+  await sharp({ create: { width: 3, height: 2, channels: 3, background: 'red' } }).png().toFile(filePath);
+  const panel = await extension.openImage(filePath);
+  const readSource = () => /id="preview-image"[^>]* src="([^"]+)"/.exec(panel.webview.html)[1];
+  const source = readSource();
+  assert.match(source, /uri%20%231\.png\?v=/);
+  assert.doesNotMatch(panel.webview.html, /data:image/);
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.notEqual(readSource(), source);
+});
+
+test('rapid edits on one file are applied in order', async () => {
+  const filePath = inWork('queue.png');
+  await sharp({ create: { width: 50, height: 40, channels: 3, background: 'blue' } }).png().toFile(filePath);
+  const panel = await extension.openImage(filePath);
+  panel.receive({ type: 'crop-image', bounds: { left: 0, top: 0, width: 30, height: 10 } });
+  panel.receive({ type: 'rotate-image', direction: 'right' });
+  panel.receive({ type: 'crop-image', bounds: { left: 0, top: 0, width: 8, height: 25 } });
+  await waitFor(() => /8 × 25/.test(panel.webview.html));
+});
+
+test('SVG files are rotated as markup', async () => {
+  const filePath = inWork('image.svg');
+  fs.writeFileSync(filePath, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>');
+  const panel = await extension.openImage(filePath);
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'right' });
+  assert.match(fs.readFileSync(filePath, 'utf8'), /^<svg[^>]*width="20"[^>]*height="40"/);
+  assert.match(panel.webview.html, /20 × 40/);
+});

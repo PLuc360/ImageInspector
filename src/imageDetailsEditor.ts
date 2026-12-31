@@ -1,0 +1,746 @@
+/**
+ * Custom editor displaying one image.
+ */
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { EditHistory, type HistoryKind } from './editHistory';
+import { invalidateFileCaches } from './fileCache';
+import { getNodeLikeErrorCode, writeEditedImageFile } from './fileWriting';
+import { ImageFolderGalleryPanel } from './folderGalleryPanel';
+import { getIcoGalleryItems } from './icoFile';
+import { getImageDetails } from './imageDetails';
+import { type CropBounds, editRasterImage, type ImageEditOperation } from './imageEditing';
+import {
+  getFileVersionInfo,
+  getImageLoadErrorMessage,
+  getLowercaseExtension,
+  SUPPORTED_IMAGE_FILTER_EXTENSIONS
+} from './imageFiles';
+import { getWebviewImageSource } from './imageSources';
+import { clampInteger, getImageInspectorSettings } from './settings';
+import { getSharp } from './sharpLoader';
+import { mirrorSvgFile, rotateSvgFile } from './svgEditing';
+import { buildCustomEditorWebview, buildErrorWebview } from './webview';
+
+/**
+ * Validates and normalizes crop bounds received from the webview.
+ *
+ * @param bounds Candidate crop bounds payload.
+ * @returns Sanitized crop bounds, or undefined when invalid.
+ */
+function sanitizeCropBounds(bounds: CropBounds | undefined): CropBounds | undefined {
+  if (!bounds) {
+    return undefined;
+  }
+
+  const left = Math.round(bounds.left);
+  const top = Math.round(bounds.top);
+  const width = Math.round(bounds.width);
+  const height = Math.round(bounds.height);
+  if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return undefined;
+  }
+
+  if (left < 0 || top < 0 || width <= 0 || height <= 0) {
+    return undefined;
+  }
+
+  return { left, top, width, height };
+}
+
+/**
+ * Minimal custom document implementation for the image preview editor.
+ */
+class ImageCustomDocument implements vscode.CustomDocument {
+  uri: vscode.Uri;
+
+  /**
+   * Creates a custom document wrapper for one image URI.
+   *
+   * @param uri Image document URI.
+   */
+  constructor(uri: vscode.Uri) {
+    this.uri = uri;
+  }
+
+  /**
+   * Releases document resources.
+   */
+  dispose(): void {}
+}
+
+/**
+ * Provides the custom readonly editor used by Image Inspector previews.
+ */
+export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorProvider<ImageCustomDocument> {
+  public static readonly viewType = 'imageInspector.previewEditor';
+  private readonly context: vscode.ExtensionContext;
+  private activePanel: vscode.WebviewPanel | undefined;
+  private readonly openPanels = new Map<vscode.WebviewPanel, vscode.Uri>();
+  private readonly editQueueByFilePath = new Map<string, Promise<void>>();
+  private readonly editHistory = new EditHistory();
+  private readonly galleryNavigationByPanel = new Map<vscode.WebviewPanel, { orderedFilePaths: string[]; currentPosition: number }>();
+  private readonly pendingGalleryNavigationByUri = new Map<string, { orderedFilePaths: string[]; currentPosition: number }>();
+
+  /**
+   * Creates the shared editor provider instance.
+   *
+   * @param context Extension context used to resolve resources.
+   */
+  constructor(context: vscode.ExtensionContext) {
+    this.context = context;
+  }
+
+  /**
+   * Opens the backing custom document for an image file.
+   *
+   * @param uri Image URI requested by VS Code.
+   * @param openContext Additional open metadata from VS Code.
+   * @param token Cancellation token.
+   * @returns Custom document wrapper bound to the image URI.
+   */
+  async openCustomDocument(
+    uri: vscode.Uri,
+    openContext: vscode.CustomDocumentOpenContext,
+    token: vscode.CancellationToken
+  ): Promise<ImageCustomDocument> {
+    void openContext;
+    void token;
+    return new ImageCustomDocument(uri);
+  }
+
+  /**
+   * Resolves and displays the custom editor for an image file.
+   * @param document The custom document representing the image.
+   * @param webviewPanel The webview panel to display content.
+   * @param token Cancellation token.
+   */
+  async resolveCustomEditor(
+    document: ImageCustomDocument,
+    webviewPanel: vscode.WebviewPanel,
+    token: vscode.CancellationToken
+  ): Promise<void> {
+    try {
+      const pendingNavigationState = this.pendingGalleryNavigationByUri.get(document.uri.toString());
+      if (pendingNavigationState) {
+        this.galleryNavigationByPanel.set(webviewPanel, pendingNavigationState);
+        this.pendingGalleryNavigationByUri.delete(document.uri.toString());
+      } else {
+        this.galleryNavigationByPanel.delete(webviewPanel);
+      }
+
+      webviewPanel.webview.options = {
+        enableScripts: true,
+        localResourceRoots: [
+          vscode.Uri.joinPath(this.context.extensionUri, 'media'),
+          vscode.Uri.file(path.dirname(document.uri.fsPath)),
+          ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? [])
+        ]
+      };
+
+      await this.renderPanelContent(webviewPanel, document.uri);
+
+      const isNewPanel = !this.openPanels.has(webviewPanel);
+      this.openPanels.set(webviewPanel, document.uri);
+      this.activePanel = webviewPanel;
+
+      if (isNewPanel) {
+        webviewPanel.webview.onDidReceiveMessage((message: unknown) => {
+          if (!message || typeof message !== 'object' || !('type' in message)) {
+            return;
+          }
+
+          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number };
+          const currentImageUri = this.openPanels.get(webviewPanel) ?? document.uri;
+          if (webviewMessage.type === 'set-auto-crop-sensitivity') {
+            if (typeof webviewMessage.value === 'number' && Number.isFinite(webviewMessage.value)) {
+              void vscode.workspace
+                .getConfiguration('imageInspector')
+                .update('autoCropSensitivity', clampInteger(webviewMessage.value, 0, 64), vscode.ConfigurationTarget.Global);
+            }
+            return;
+          }
+
+          if (webviewMessage.type === 'pick-compare-image') {
+            void this.promptComparisonImageForPanel(webviewPanel, currentImageUri);
+            return;
+          }
+
+          if (webviewMessage.type === 'rotate-image') {
+            this.enqueueFileEdit(currentImageUri, () => this.applyImageEdit(webviewPanel, currentImageUri, { kind: 'rotate', direction: webviewMessage.direction === 'left' ? 'left' : 'right' }));
+            return;
+          }
+
+          if (webviewMessage.type === 'mirror-image') {
+            this.enqueueFileEdit(currentImageUri, () => this.applyImageEdit(webviewPanel, currentImageUri, { kind: 'mirror', axis: webviewMessage.axis === 'vertical' ? 'vertical' : 'horizontal' }));
+            return;
+          }
+
+          if (webviewMessage.type === 'crop-image') {
+            const cropBounds = sanitizeCropBounds(webviewMessage.bounds);
+            if (!cropBounds) {
+              return;
+            }
+
+            this.enqueueFileEdit(currentImageUri, () => this.applyImageEdit(webviewPanel, currentImageUri, { kind: 'crop', bounds: cropBounds }));
+            return;
+          }
+
+          if (webviewMessage.type === 'undo-image-edit') {
+            this.enqueueFileEdit(currentImageUri, () => this.restoreImageEdit(webviewPanel, currentImageUri, 'undo'));
+            return;
+          }
+
+          if (webviewMessage.type === 'redo-image-edit') {
+            this.enqueueFileEdit(currentImageUri, () => this.restoreImageEdit(webviewPanel, currentImageUri, 'redo'));
+            return;
+          }
+
+          if (webviewMessage.type === 'navigate-gallery-image') {
+            void this.navigateGalleryImageForPanel(
+              webviewPanel,
+              currentImageUri,
+              webviewMessage.direction === 'prev' ? 'prev' : 'next'
+            );
+          }
+        });
+
+        webviewPanel.onDidChangeViewState((event) => {
+          if (event.webviewPanel.active) {
+            this.activePanel = event.webviewPanel;
+          }
+        });
+
+        webviewPanel.onDidDispose(() => {
+          this.openPanels.delete(webviewPanel);
+          this.galleryNavigationByPanel.delete(webviewPanel);
+          if (this.activePanel === webviewPanel) {
+            this.activePanel = undefined;
+          }
+        });
+      }
+    } catch (err) {
+      webviewPanel.webview.html = buildErrorWebview(getImageLoadErrorMessage(document.uri.fsPath, err));
+    }
+  }
+
+  /**
+   * Queues edits per file to prevent overlapping writes.
+   *
+   * Rapid successive toolbar clicks can trigger concurrent save attempts on the
+   * same file, which may lead to transient file-lock errors on Windows.
+   *
+   * @param imageUri Image URI to edit.
+   * @param edit Edit to run once the previous ones are finished.
+   */
+  private enqueueFileEdit(imageUri: vscode.Uri, edit: () => Promise<void>): void {
+    const filePath = imageUri.fsPath;
+    const previousTask = this.editQueueByFilePath.get(filePath) ?? Promise.resolve();
+
+    const nextTask = previousTask
+      .catch(() => {
+        // Keep queue alive even if a previous operation failed.
+      })
+      .then(edit)
+      .finally(() => {
+        if (this.editQueueByFilePath.get(filePath) === nextTask) {
+          this.editQueueByFilePath.delete(filePath);
+        }
+      });
+
+    this.editQueueByFilePath.set(filePath, nextTask);
+  }
+
+  /**
+   * Renders the image details webview HTML for a specific panel and image.
+   *
+   * @param panel Target webview panel.
+   * @param imageUri Image URI to render.
+   */
+  private async renderPanelContent(panel: vscode.WebviewPanel, imageUri: vscode.Uri): Promise<void> {
+    const filePath = imageUri.fsPath;
+    const settings = getImageInspectorSettings();
+    const galleryNavigationState = this.galleryNavigationByPanel.get(panel);
+    const navigationPosition = galleryNavigationState
+      ? galleryNavigationState.orderedFilePaths.findIndex((candidatePath) => candidatePath === filePath)
+      : -1;
+    const hasGalleryNavigation = !!galleryNavigationState
+      && navigationPosition >= 0
+      && galleryNavigationState.orderedFilePaths.length > 1;
+    const icoVariants = getLowercaseExtension(filePath) === '.ico'
+      ? await getIcoGalleryItems(filePath)
+      : [];
+    const fileVersionInfo = await getFileVersionInfo(filePath);
+    const details = await getImageDetails(filePath, fileVersionInfo);
+    const imageSrc = await getWebviewImageSource(panel.webview, filePath, fileVersionInfo);
+
+    panel.webview.html = buildCustomEditorWebview(
+      panel.webview,
+      imageSrc,
+      details,
+      this.context.extensionUri,
+      {
+        toolbarPosition: settings.toolbarPosition,
+        themeAccentRgb: settings.themeAccentRgb,
+        previewBackgroundRgb: settings.previewBackgroundRgb,
+        saveEditsToOriginalFile: settings.saveEditsToOriginalFile,
+        autoCropSensitivity: settings.autoCropSensitivity,
+        canUndoPersistedEdit: this.editHistory.peek('undo', filePath) !== undefined,
+        canRedoPersistedEdit: this.editHistory.peek('redo', filePath) !== undefined,
+        icoVariants,
+        galleryNavigation: {
+          enabled: hasGalleryNavigation,
+          hasPrevious: hasGalleryNavigation && navigationPosition > 0,
+          hasNext: hasGalleryNavigation && navigationPosition < galleryNavigationState.orderedFilePaths.length - 1,
+          positionLabel: hasGalleryNavigation
+            ? `${String(navigationPosition + 1)} / ${String(galleryNavigationState.orderedFilePaths.length)}`
+            : ''
+        },
+        pipetteLoupeDiameter: settings.pipetteLoupeDiameter,
+        pipetteLoupeVirtualResolution: settings.pipetteLoupeVirtualResolution,
+        pipetteLoupeZoomAtMinImageZoom: settings.pipetteLoupeZoomAtMinImageZoom,
+        pipetteLoupeZoomAtMaxImageZoom: settings.pipetteLoupeZoomAtMaxImageZoom
+      }
+    );
+  }
+
+  /**
+   * Applies gallery navigation state to a panel.
+   *
+   * @param panel Target webview panel.
+   * @param orderedFilePaths Gallery file paths ordered as rendered in the gallery.
+   * @param currentPosition Current image position in the ordered list.
+   */
+  private setGalleryNavigationForPanel(
+    panel: vscode.WebviewPanel,
+    orderedFilePaths: string[],
+    currentPosition: number
+  ): void {
+    const normalizedPaths = Array.from(new Set(
+      orderedFilePaths
+        .map((candidatePath) => String(candidatePath || '').trim())
+        .filter((candidatePath) => candidatePath.length > 0)
+    ));
+
+    if (normalizedPaths.length <= 1 || currentPosition < 0 || currentPosition >= normalizedPaths.length) {
+      this.galleryNavigationByPanel.delete(panel);
+      return;
+    }
+
+    this.galleryNavigationByPanel.set(panel, {
+      orderedFilePaths: normalizedPaths,
+      currentPosition
+    });
+  }
+
+  /**
+   * Navigates to the previous or next image within current gallery order.
+   *
+   * @param panel Target webview panel.
+   * @param currentImageUri Currently displayed image URI.
+   * @param direction Navigation direction.
+   */
+  private async navigateGalleryImageForPanel(
+    panel: vscode.WebviewPanel,
+    currentImageUri: vscode.Uri,
+    direction: 'prev' | 'next'
+  ): Promise<void> {
+    const navigationState = this.galleryNavigationByPanel.get(panel);
+    if (!navigationState || navigationState.orderedFilePaths.length <= 1) {
+      return;
+    }
+
+    const currentIndex = navigationState.orderedFilePaths.findIndex((filePath) => filePath === currentImageUri.fsPath);
+    if (currentIndex < 0) {
+      this.galleryNavigationByPanel.delete(panel);
+      await this.renderPanelContent(panel, currentImageUri);
+      this.openPanels.set(panel, currentImageUri);
+      return;
+    }
+
+    const nextIndex = direction === 'prev' ? currentIndex - 1 : currentIndex + 1;
+    if (nextIndex < 0 || nextIndex >= navigationState.orderedFilePaths.length) {
+      return;
+    }
+
+    const nextUri = vscode.Uri.file(navigationState.orderedFilePaths[nextIndex]);
+    this.setGalleryNavigationForPanel(panel, navigationState.orderedFilePaths, nextIndex);
+    this.openPanels.set(panel, nextUri);
+    panel.title = path.basename(nextUri.fsPath);
+    await this.renderPanelContent(panel, nextUri);
+  }
+
+  /**
+   * Applies one edit operation to the image file, then refreshes the panel.
+   *
+   * @param panel Source webview panel that triggered the action.
+   * @param imageUri Image URI to edit.
+   * @param operation Requested edit operation.
+   */
+  private async applyImageEdit(
+    panel: vscode.WebviewPanel,
+    imageUri: vscode.Uri,
+    operation: ImageEditOperation
+  ): Promise<void> {
+    if (!getImageInspectorSettings().saveEditsToOriginalFile) {
+      return;
+    }
+
+    const filePath = imageUri.fsPath;
+    try {
+      const originalBuffer = await fs.readFile(filePath);
+      await writeEditedImageFile(filePath, await this.getEditedImageBuffer(filePath, originalBuffer, operation));
+      this.editHistory.recordEdit(filePath, originalBuffer);
+      await this.refreshEditedImage(panel, imageUri);
+    } catch (error) {
+      const actionLabel = operation.kind === 'rotate'
+        ? 'rotated'
+        : operation.kind === 'mirror'
+          ? operation.axis === 'horizontal'
+            ? 'mirrored horizontally'
+            : 'mirrored vertically'
+          : 'cropped';
+      this.showEditError(`Unable to save the ${actionLabel} image.`, filePath, error);
+    }
+  }
+
+  /**
+   * Undoes or redoes the last saved edit of the image file, then refreshes the panel.
+   *
+   * @param panel Source webview panel that triggered the action.
+   * @param imageUri Image URI to restore.
+   * @param kind History side to restore.
+   */
+  private async restoreImageEdit(
+    panel: vscode.WebviewPanel,
+    imageUri: vscode.Uri,
+    kind: HistoryKind
+  ): Promise<void> {
+    const filePath = imageUri.fsPath;
+    const restoredBuffer = this.editHistory.peek(kind, filePath);
+    if (!restoredBuffer || !getImageInspectorSettings().saveEditsToOriginalFile) {
+      return;
+    }
+
+    try {
+      const currentBuffer = await fs.readFile(filePath);
+      await writeEditedImageFile(filePath, restoredBuffer);
+      this.editHistory.recordRestore(kind, filePath, currentBuffer);
+      await this.refreshEditedImage(panel, imageUri);
+    } catch (error) {
+      this.showEditError(`Unable to ${kind} the last saved image edit.`, filePath, error);
+    }
+  }
+
+  /**
+   * Updates the panel and the open gallery after an image file was rewritten.
+   *
+   * @param panel Panel displaying the image.
+   * @param imageUri Modified image URI.
+   */
+  private async refreshEditedImage(panel: vscode.WebviewPanel, imageUri: vscode.Uri): Promise<void> {
+    invalidateFileCaches(imageUri.fsPath);
+    void ImageFolderGalleryPanel.notifyImageFileChanged(imageUri.fsPath);
+    await this.renderPanelContent(panel, imageUri);
+  }
+
+  /**
+   * Reports a failed edit to the user.
+   *
+   * @param summary Sentence describing the failed action.
+   * @param filePath Absolute image file path.
+   * @param error Caught error.
+   */
+  private showEditError(summary: string, filePath: string, error: unknown): void {
+    const errorCode = getNodeLikeErrorCode(error);
+    void vscode.window.showErrorMessage(
+      `${summary} ${getImageLoadErrorMessage(filePath, error)}${errorCode ? ` (code: ${errorCode})` : ''} Ensure the file is writable and not locked by another application.`
+    );
+  }
+
+  /**
+   * Builds edited image bytes while preserving the original file format semantics.
+   *
+   * Raster formats keep using Sharp, whereas SVG files are rewritten as SVG markup so
+   * the saved file still matches its `.svg` extension.
+   *
+   * @param targetPath Absolute file path of the image to edit.
+   * @param originalBuffer Current file content.
+   * @param operation Requested edit operation.
+   * @returns Edited image payload ready to be written back to disk.
+   */
+  private async getEditedImageBuffer(
+    targetPath: string,
+    originalBuffer: Buffer,
+    operation: ImageEditOperation
+  ): Promise<Buffer> {
+    if (getLowercaseExtension(targetPath) === '.svg') {
+      if (operation.kind === 'crop') {
+        throw new Error('Cropping SVG files is not supported when saving to the original file.');
+      }
+
+      return operation.kind === 'rotate'
+        ? rotateSvgFile(targetPath, operation.direction)
+        : mirrorSvgFile(targetPath, operation.axis);
+    }
+
+    return editRasterImage(await getSharp(), originalBuffer, operation);
+  }
+
+  /**
+   * Sends a message to the currently active image inspector panel.
+   * @param message Message payload consumed by the webview.
+   */
+  async sendZoomMessage(message: { type: string }): Promise<void> {
+    if (!this.activePanel) {
+      return;
+    }
+
+    await this.activePanel.webview.postMessage(message);
+  }
+
+  /**
+   * Opens a picker to choose a comparison image for the active panel.
+   */
+  async promptComparisonImageForActivePanel(): Promise<void> {
+    if (!this.activePanel) {
+      void vscode.window.showInformationMessage('Open an image in Image Inspector before selecting a comparison image.');
+      return;
+    }
+
+    const currentImageUri = this.openPanels.get(this.activePanel);
+    if (!currentImageUri) {
+      return;
+    }
+
+    await this.promptComparisonImageForPanel(this.activePanel, currentImageUri);
+  }
+
+  /**
+   * Refreshes runtime settings for all opened image inspector panels.
+   */
+  refreshActivePanelFromConfiguration(): void {
+    const settings = getImageInspectorSettings();
+
+    for (const panel of this.openPanels.keys()) {
+      void panel.webview.postMessage({
+        type: 'update-settings',
+        settings
+      });
+    }
+  }
+
+  /**
+   * Opens the primary image and loads the second image in comparison mode.
+   * @param primaryImageUri Base image URI shown in the viewer.
+   * @param comparisonImageUri Secondary image URI used for the comparison.
+   * @param viewMode Comparison mode to activate.
+   */
+  async openComparisonForImages(
+    primaryImageUri: vscode.Uri,
+    comparisonImageUri: vscode.Uri,
+    viewMode: CompareViewMode
+  ): Promise<void> {
+    await vscode.commands.executeCommand(
+      'vscode.openWith',
+      primaryImageUri,
+      ImageDetailsCustomEditorProvider.viewType
+    );
+
+    const panel = await this.waitForPanelForUri(primaryImageUri);
+    if (!panel) {
+      void vscode.window.showWarningMessage('Unable to open the selected image comparison.');
+      return;
+    }
+
+    await this.setComparisonImageForPanel(panel, comparisonImageUri, viewMode);
+  }
+
+  /**
+   * Opens an image and preserves gallery ordering to enable prev/next navigation.
+   *
+   * @param imageFiles Gallery items currently known by the host.
+   * @param selectedIndex Index of the image to open.
+   * @param navigationOrderIndexes Gallery indexes ordered as displayed in the webview.
+   */
+  async openImageFromGallery(
+    imageFiles: Array<{ filePath: string }>,
+    selectedIndex: number,
+    navigationOrderIndexes: unknown[]
+  ): Promise<void> {
+    const safeSelectedIndex = Math.trunc(selectedIndex);
+    if (safeSelectedIndex < 0 || safeSelectedIndex >= imageFiles.length) {
+      return;
+    }
+
+    const normalizedOrder = Array.from(new Set(
+      navigationOrderIndexes
+        .filter((index): index is number => typeof index === 'number' && Number.isInteger(index))
+        .map((index) => Math.trunc(index))
+        .filter((index) => index >= 0 && index < imageFiles.length)
+    ));
+
+    const fallbackOrder = imageFiles.map((_, index) => index);
+    const effectiveOrder = normalizedOrder.length > 1 ? normalizedOrder : fallbackOrder;
+    const currentPosition = effectiveOrder.indexOf(safeSelectedIndex);
+    if (currentPosition < 0) {
+      return;
+    }
+
+    const orderedFilePaths = effectiveOrder
+      .map((index) => imageFiles[index]?.filePath)
+      .filter((filePath): filePath is string => typeof filePath === 'string' && filePath.length > 0);
+
+    const currentImageUri = vscode.Uri.file(imageFiles[safeSelectedIndex].filePath);
+    this.pendingGalleryNavigationByUri.set(currentImageUri.toString(), {
+      orderedFilePaths,
+      currentPosition
+    });
+
+    await vscode.commands.executeCommand(
+      'vscode.openWith',
+      currentImageUri,
+      ImageDetailsCustomEditorProvider.viewType
+    );
+  }
+
+  /**
+   * Synchronizes navigation order for opened Image Details panels in one folder.
+   *
+   * @param folderPath Absolute folder path owning the gallery.
+   * @param imageFiles Current gallery image list.
+   * @param navigationOrderIndexes Indexes in current gallery rendered order.
+   */
+  syncGalleryNavigationOrderForFolder(
+    folderPath: string,
+    imageFiles: Array<{ filePath: string }>,
+    navigationOrderIndexes: unknown
+  ): void {
+    if (!Array.isArray(navigationOrderIndexes)) {
+      return;
+    }
+
+    const normalizedOrder = Array.from(new Set(
+      navigationOrderIndexes
+        .filter((index): index is number => typeof index === 'number' && Number.isInteger(index))
+        .map((index) => Math.trunc(index))
+        .filter((index) => index >= 0 && index < imageFiles.length)
+    ));
+
+    const orderedFilePaths = Array.from(new Set(
+      normalizedOrder
+        .map((index) => imageFiles[index]?.filePath)
+        .filter((filePath): filePath is string => typeof filePath === 'string' && filePath.length > 0)
+    ));
+
+    for (const [panel, openedUri] of this.openPanels.entries()) {
+      if (path.dirname(openedUri.fsPath) !== folderPath) {
+        continue;
+      }
+
+      const currentPosition = orderedFilePaths.findIndex((filePath) => filePath === openedUri.fsPath);
+      const hasNavigation = currentPosition >= 0 && orderedFilePaths.length > 1;
+
+      if (hasNavigation) {
+        this.setGalleryNavigationForPanel(panel, orderedFilePaths, currentPosition);
+      } else {
+        this.galleryNavigationByPanel.delete(panel);
+      }
+
+      void panel.webview.postMessage({
+        type: 'update-gallery-navigation',
+        navigation: {
+          enabled: hasNavigation,
+          hasPrevious: hasNavigation && currentPosition > 0,
+          hasNext: hasNavigation && currentPosition < orderedFilePaths.length - 1,
+          positionLabel: hasNavigation ? `${String(currentPosition + 1)} / ${String(orderedFilePaths.length)}` : ''
+        }
+      });
+    }
+  }
+
+  /**
+   * Finds an opened image inspector panel for the given image URI.
+   * @param imageUri Image URI associated with the panel.
+   * @returns Matching webview panel when available.
+   */
+  private findPanelForUri(imageUri: vscode.Uri): vscode.WebviewPanel | undefined {
+    for (const [panel, openedUri] of this.openPanels.entries()) {
+      if (openedUri.toString() === imageUri.toString()) {
+        return panel;
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Waits briefly for the panel associated with the given URI to be ready.
+   * @param imageUri Image URI associated with the panel.
+   * @returns Resolved webview panel when it becomes available.
+   */
+  private async waitForPanelForUri(imageUri: vscode.Uri): Promise<vscode.WebviewPanel | undefined> {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const panel = this.findPanelForUri(imageUri);
+      if (panel) {
+        return panel;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Sends the comparison image to the target webview panel.
+   * @param panel Target image inspector panel.
+   * @param comparisonImageUri Comparison image URI.
+   * @param viewMode Comparison mode to activate when provided.
+   */
+  private async setComparisonImageForPanel(
+    panel: vscode.WebviewPanel,
+    comparisonImageUri: vscode.Uri,
+    viewMode?: CompareViewMode
+  ): Promise<void> {
+    const comparisonFileVersion = await getFileVersionInfo(comparisonImageUri.fsPath);
+
+    await panel.webview.postMessage({
+      type: 'set-compare-image',
+      source: await getWebviewImageSource(panel.webview, comparisonImageUri.fsPath, comparisonFileVersion),
+      label: path.basename(comparisonImageUri.fsPath),
+      ...(viewMode ? { mode: viewMode } : {})
+    });
+  }
+
+  /**
+   * Prompts the user for a comparison image and sends it to the target webview.
+   * @param panel Target image inspector panel.
+   * @param currentImageUri URI of the currently displayed image.
+   */
+  private async promptComparisonImageForPanel(
+    panel: vscode.WebviewPanel,
+    currentImageUri: vscode.Uri
+  ): Promise<void> {
+    const selectedUris = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      defaultUri: vscode.Uri.file(path.dirname(currentImageUri.fsPath)),
+      openLabel: 'Select comparison image',
+      filters: {
+        Images: SUPPORTED_IMAGE_FILTER_EXTENSIONS
+      }
+    });
+
+    const comparisonImageUri = selectedUris?.[0];
+    if (!comparisonImageUri) {
+      return;
+    }
+
+    await this.setComparisonImageForPanel(panel, comparisonImageUri);
+  }
+}
+
+export type CompareViewMode = 'split' | 'side-by-side';

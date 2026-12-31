@@ -4,6 +4,26 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
+/** Image Details scripts, in loading order: they share their top-level declarations. */
+const IMAGE_DETAILS_SCRIPTS = [
+  'state',
+  'controls',
+  'galleryNavigation',
+  'transforms',
+  'settings',
+  'crop',
+  'comparison',
+  'compareDifferences',
+  'pipette',
+  'icoVariants',
+  'overviewMap',
+  'zoom',
+  'infoOverlay',
+  'toolbarEvents',
+  'previewPointer',
+  'main'
+];
+
 /**
  * Generates a CSP nonce for webview scripts.
  *
@@ -100,7 +120,9 @@ export function buildCustomEditorWebview(
   const galleryNavigationPositionLabel = options?.galleryNavigation?.positionLabel?.trim() || '';
   const mediaRootUri = vscode.Uri.joinPath(extensionUri, 'media');
   const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'imageDetails.css'));
-  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'imageDetails.js'));
+  const scriptUris = IMAGE_DETAILS_SCRIPTS.map((name) => (
+    webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'imageDetails', `${name}.js`)).toString()
+  ));
 
   const rows = [
      ['Name', details.fileName],
@@ -124,7 +146,8 @@ export function buildCustomEditorWebview(
     "default-src 'none'",
     `img-src ${webview.cspSource} data:`,
     `style-src ${webview.cspSource} 'unsafe-inline'`,
-    `script-src ${webview.cspSource} 'nonce-${nonce}'`
+    `script-src ${webview.cspSource} 'nonce-${nonce}'`,
+    'worker-src blob:'
   ].join('; ');
 
   // Extract the file extension with a leading dot (lowercase).
@@ -166,7 +189,6 @@ export function buildCustomEditorWebview(
   <title>Image Details</title>
   <link rel="stylesheet" href="${escapeHtml(styleUri.toString())}" />
   <link rel="stylesheet" href="${escapeHtml(webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'badge.css')).toString())}" />
-  <script src="${escapeHtml(webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'badge.js')).toString())}" nonce="${nonce}"></script>
 </head>
 <body>
   <div
@@ -399,8 +421,8 @@ export function buildCustomEditorWebview(
       </aside>
       <div class="preview-scroll">
         <div class="preview-body">
-          <img id="preview-image" src="${escapeHtml(imageSource)}" alt="${escapeHtml(details.fileName)}" class="img-pixelated" />
-          <img id="compare-image" class="compare-image${hasComparisonImage ? '' : ' is-hidden'} img-pixelated" src="${hasComparisonImage ? escapeHtml(comparisonImageSource) : ''}" alt="Comparison image" />
+          <img id="preview-image" crossorigin="anonymous" src="${escapeHtml(imageSource)}" alt="${escapeHtml(details.fileName)}" class="img-pixelated" />
+          <img id="compare-image" crossorigin="anonymous" class="compare-image${hasComparisonImage ? '' : ' is-hidden'} img-pixelated" src="${hasComparisonImage ? escapeHtml(comparisonImageSource) : ''}" alt="Comparison image" />
           <div id="compare-divider" class="compare-divider${hasComparisonImage ? '' : ' is-hidden'}" aria-hidden="true"></div>
           <canvas id="pipette-canvas" class="canvas-hidden"></canvas>
           <div id="pipette-color-result" class="pipette-color-result"></div>
@@ -426,7 +448,7 @@ export function buildCustomEditorWebview(
       </div>
     </section>
   </div>
-  <script src="${escapeHtml(scriptUri.toString())}" nonce="${nonce}"></script>
+  ${scriptUris.map((uri) => `<script src="${escapeHtml(uri)}" nonce="${nonce}"></script>`).join('\n  ')}
 </body>
 </html>`;
 }
@@ -631,7 +653,6 @@ export function buildFolderGalleryWebview(
   <link rel="stylesheet" href="${escapeHtml(badgeCssUri)}" />
 </head>
 <body
-  data-badge-css-uri="${escapeHtml(badgeCssUri)}"
   data-gallery-id="${escapeHtml(folderPath)}"
   data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
   style="--toolbar-green-accent-rgb: ${escapeHtml(themeAccentRgb)};"

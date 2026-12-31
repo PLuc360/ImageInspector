@@ -175,17 +175,21 @@ Available user settings:
 ## Project architecture
 
 - src/extension.ts
-  - Extension activation
-  - Custom editor and command registration
-  - Image metadata extraction via sharp
-  - Runtime preview conversion for specific formats
-  - Bounded runtime caches (converted previews and ICO data)
+  - Extension activation, custom editor and command registration
+- src/imageDetailsEditor.ts
+  - Image Details editor, saved edits and navigation (history in src/editHistory.ts, file writes in src/fileWriting.ts)
+- src/folderGalleryPanel.ts
+  - Folder gallery panel (disk cache in src/galleryCache.ts, duplicate detection in src/duplicateScan.ts)
+- src/imageDetails.ts, src/imageSources.ts
+  - Metadata extraction via sharp, previews and thumbnails
 - src/imageEditing.ts
   - Raster edits (rotate, mirror, crop) preserving quality and metadata
 - src/webview/htmlBuilders.ts
   - Webview HTML builders
-- media/imageDetails.js
-  - UI interactions (zoom, picker, comparison, minimap, overlay)
+- media/imageDetails/
+  - Image Details interactions, one script per feature. Scripts share their top-level declarations and are loaded in the order of `IMAGE_DETAILS_SCRIPTS` (src/webview/htmlBuilders.ts)
+- media/imageGallery.js, media/duplicateResults.js
+  - Gallery and duplicate results interactions
 - media/imageDetails.css
   - Webview styles
 
@@ -410,17 +414,21 @@ Paramètres utilisateur disponibles:
 ## Architecture du projet
 
 - src/extension.ts
-  - Activation de l'extension
-  - Enregistrement du custom editor et des commandes
-  - Lecture des métadonnées image via sharp
-  - Conversion d'aperçu pour certains formats
-  - Mise en cache bornée (aperçus convertis et données ICO)
+  - Activation de l'extension, enregistrement du custom editor et des commandes
+- src/imageDetailsEditor.ts
+  - Éditeur Image Details, éditions enregistrées et navigation (historique dans src/editHistory.ts, écriture des fichiers dans src/fileWriting.ts)
+- src/folderGalleryPanel.ts
+  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts, détection des doublons dans src/duplicateScan.ts)
+- src/imageDetails.ts, src/imageSources.ts
+  - Lecture des métadonnées via sharp, aperçus et miniatures
 - src/imageEditing.ts
   - Éditions raster (rotation, miroir, recadrage) préservant qualité et métadonnées
 - src/webview/htmlBuilders.ts
   - Construction HTML du webview
-- media/imageDetails.js
-  - Interactions UI (zoom, pipette, comparaison, minimap, overlay)
+- media/imageDetails/
+  - Interactions d'Image Details, un script par fonctionnalité. Les scripts partagent leurs déclarations globales et sont chargés dans l'ordre de `IMAGE_DETAILS_SCRIPTS` (src/webview/htmlBuilders.ts)
+- media/imageGallery.js, media/duplicateResults.js
+  - Interactions de la galerie et des résultats de doublons
 - media/imageDetails.css
   - Styles du webview
 
