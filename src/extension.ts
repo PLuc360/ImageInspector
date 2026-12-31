@@ -61,19 +61,6 @@ interface IcoImageEntry {
 }
 
 type IcoSource = string | Buffer;
-type RotationDirection = 'left' | 'right';
-type MirrorAxis = 'horizontal' | 'vertical';
-interface CropBounds {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-type ImageEditOperation =
-  | { kind: 'rotate'; direction: RotationDirection }
-  | { kind: 'mirror'; axis: MirrorAxis }
-  | { kind: 'crop'; bounds: CropBounds };
 
 /**
  * Validates and normalizes crop bounds received from the webview.
@@ -416,6 +403,7 @@ class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorPro
       {
         toolbarPosition: settings.toolbarPosition,
         themeAccentRgb: settings.themeAccentRgb,
+        previewBackgroundRgb: settings.previewBackgroundRgb,
         saveEditsToOriginalFile: settings.saveEditsToOriginalFile,
         autoCropSensitivity: settings.autoCropSensitivity,
         canUndoPersistedEdit: this.canUndoPersistedEdit(filePath),
@@ -523,9 +511,9 @@ class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorPro
     try {
       const originalBuffer = await fs.readFile(imageUri.fsPath);
       const editedBuffer = await this.getEditedImageBuffer(imageUri.fsPath, operation);
+      await this.writeEditedBufferToFile(imageUri.fsPath, editedBuffer);
       this.pushPersistedUndoBuffer(imageUri.fsPath, originalBuffer);
       this.clearPersistedRedoBuffers(imageUri.fsPath);
-      await this.writeEditedBufferToFile(imageUri.fsPath, editedBuffer);
       invalidateFileCaches(imageUri.fsPath);
 
       // Notify open gallery panels that this image has been modified.
@@ -570,8 +558,8 @@ class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorPro
 
     try {
       const currentBuffer = await fs.readFile(imageUri.fsPath);
-      this.pushPersistedRedoBuffer(imageUri.fsPath, currentBuffer);
       await this.writeEditedBufferToFile(imageUri.fsPath, previousBuffer);
+      this.pushPersistedRedoBuffer(imageUri.fsPath, currentBuffer);
       invalidateFileCaches(imageUri.fsPath);
 
       // Notify open gallery panels that this image has been restored.
@@ -610,8 +598,8 @@ class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorPro
 
     try {
       const currentBuffer = await fs.readFile(imageUri.fsPath);
-      this.pushPersistedUndoBuffer(imageUri.fsPath, currentBuffer);
       await this.writeEditedBufferToFile(imageUri.fsPath, nextBuffer);
+      this.pushPersistedUndoBuffer(imageUri.fsPath, currentBuffer);
       invalidateFileCaches(imageUri.fsPath);
 
       // Notify open gallery panels that this image has been restored.
@@ -762,21 +750,7 @@ class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEditorPro
         : mirrorSvgFile(targetPath, operation.axis);
     }
 
-    const sharp = await getSharp();
-    const sourceBuffer = await fs.readFile(targetPath);
-    let sharpPipeline = sharp(sourceBuffer, { animated: true });
-
-    if (operation.kind === 'rotate') {
-      sharpPipeline = sharpPipeline.rotate(operation.direction === 'left' ? -90 : 90);
-    } else if (operation.kind === 'mirror' && operation.axis === 'horizontal') {
-      sharpPipeline = sharpPipeline.flop();
-    } else if (operation.kind === 'mirror') {
-      sharpPipeline = sharpPipeline.flip();
-    } else {
-      sharpPipeline = sharpPipeline.extract(operation.bounds);
-    }
-
-    return sharpPipeline.toBuffer();
+    return editRasterImage(await getSharp(), await fs.readFile(targetPath), operation);
   }
 
   /**
@@ -1219,6 +1193,7 @@ import * as os from 'node:os';
 // Buffer is global in Node.js, but can be imported explicitly if needed.
 import { Buffer } from 'buffer';
 import * as vscode from 'vscode';
+import { editRasterImage, type CropBounds, type ImageEditOperation } from './imageEditing';
 import {
   buildCustomEditorWebview,
   buildDuplicateResultsWebview,
@@ -1570,7 +1545,7 @@ async function loadGalleryFileVersionInfos(imagePaths: readonly string[]): Promi
  * @param folderPath Absolute folder path.
  * @param filePath Absolute image file path.
  * @param fileVersionInfo Current file version information.
- * @returns Fully resolved gallery metadata.
+ * @returns Gallery metadata, without dimensions when the image cannot be decoded.
  */
 async function resolveGalleryImageMeta(
   folderPath: string,
@@ -1583,9 +1558,25 @@ async function resolveGalleryImageMeta(
   }
 
   const [details, thumbUrl] = await Promise.all([
-    getImageDetails(filePath, fileVersionInfo),
-    getGalleryThumbnailSource(filePath, fileVersionInfo)
+    getImageDetails(filePath, fileVersionInfo).catch(() => undefined),
+    getGalleryThumbnailSource(filePath, fileVersionInfo).catch(() => '')
   ]);
+
+  if (!details) {
+    // Report unreadable images as loaded, without caching them so they are retried next time.
+    return {
+      src: '',
+      thumbUrl,
+      filePath,
+      name: path.basename(filePath),
+      type: 'Unknown',
+      size: fileVersionInfo.sizeBytes,
+      width: 0,
+      height: 0,
+      mtimeMs: fileVersionInfo.mtimeMs,
+      sortMtimeMs: fileVersionInfo.mtimeMs
+    };
+  }
 
   const resolvedMeta: GalleryImageMeta = {
     src: '',
@@ -1684,7 +1675,18 @@ async function scanFolderImages(folderPath: string): Promise<string[]> {
   return entries
     .filter((entry) => entry.isFile() && isSupportedImage(entry.name))
     .map((entry) => path.join(folderPath, entry.name))
-    .sort((left, right) => path.basename(left).localeCompare(path.basename(right), undefined, { sensitivity: 'base', numeric: true }));
+    .sort((left, right) => compareFileNames(path.basename(left), path.basename(right)));
+}
+
+/**
+ * Compares two file names using the natural order of the gallery.
+ *
+ * @param left First file name.
+ * @param right Second file name.
+ * @returns Negative, zero or positive sort result.
+ */
+function compareFileNames(left: string, right: string): number {
+  return left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true });
 }
 
 /**
@@ -2098,6 +2100,86 @@ class ImageFolderGalleryPanel {
         }
       });
     }
+  }
+
+  /**
+   * Moves gallery images to the trash, offering a permanent deletion when the trash is unavailable.
+   *
+   * The webview removes the tiles before sending its request, so the host list is updated right
+   * away as well. This keeps indexes aligned on both sides while files are being deleted.
+   *
+   * @param rawFilePaths File paths received from the webview.
+   */
+  private async deleteGalleryImages(rawFilePaths: readonly unknown[]): Promise<void> {
+    const requestedPaths = new Set(rawFilePaths);
+    const imagesToDelete = this.imageFiles.filter((image) => requestedPaths.has(image.filePath));
+    if (imagesToDelete.length === 0) {
+      return;
+    }
+
+    const remainingImages = this.imageFiles.filter((image) => !requestedPaths.has(image.filePath));
+    this.imageFiles.splice(0, this.imageFiles.length, ...remainingImages);
+
+    let failedImages = await this.deleteImageFiles(imagesToDelete, true);
+    if (failedImages.length > 0) {
+      const deleteLabel = 'Delete Permanently';
+      const target = failedImages.length === 1 ? `"${failedImages[0].name}"` : `${String(failedImages.length)} images`;
+      const choice = await vscode.window.showWarningMessage(
+        `Unable to move ${target} to the trash. Delete permanently instead?`,
+        { modal: true, detail: 'This action cannot be undone.' },
+        deleteLabel
+      );
+
+      if (choice === deleteLabel) {
+        failedImages = await this.deleteImageFiles(failedImages, false);
+        if (failedImages.length > 0) {
+          void vscode.window.showErrorMessage(
+            `Unable to delete: ${failedImages.map((image) => image.name).join(', ')}`
+          );
+        }
+      }
+    }
+
+    if (failedImages.length === 0 || this.isDisposed) {
+      return;
+    }
+
+    // Put the images that still exist back into the gallery.
+    this.imageFiles.push(...failedImages);
+    this.imageFiles.sort((left, right) => compareFileNames(left.name, right.name));
+    await this.panel.webview.postMessage({
+      type: 'gallery-data',
+      images: this.imageFiles,
+      resetSelection: true
+    });
+  }
+
+  /**
+   * Deletes image files and their persisted gallery metadata.
+   *
+   * @param images Gallery images to delete.
+   * @param useTrash Whether files go to the system trash instead of being erased.
+   * @returns Images that could not be deleted.
+   */
+  private async deleteImageFiles(images: readonly GalleryImageMeta[], useTrash: boolean): Promise<GalleryImageMeta[]> {
+    const failedImages: GalleryImageMeta[] = [];
+    await processWithConcurrencyLimit(images, 4, async (image) => {
+      try {
+        await vscode.workspace.fs.delete(vscode.Uri.file(image.filePath), { useTrash });
+      } catch (error) {
+        if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') {
+          return;
+        }
+
+        console.error('[ImageInspector] Failed to delete image file', image.filePath, error);
+        failedImages.push(image);
+        return;
+      }
+
+      await removePersistedGalleryImageMeta(this.folderUri.fsPath, image.filePath);
+    });
+
+    return failedImages;
   }
 
   /**
@@ -2515,72 +2597,11 @@ class ImageFolderGalleryPanel {
         const message = rawMessage as {
           type: string;
           index?: unknown;
-          binPath?: string;
+          filePaths?: unknown;
           indexes?: number[];
           mode?: unknown;
           navigationOrderIndexes?: unknown;
         };
-        const normalizeGalleryIndexes = (rawIndexes: unknown): number[] => {
-          if (!Array.isArray(rawIndexes)) {
-            return [];
-          }
-
-          return Array.from(new Set(
-            rawIndexes
-              .filter((value): value is number => typeof value === 'number')
-              .map((value) => Math.trunc(value))
-              .filter((index) => index >= 0 && index < this.imageFiles.length)
-          )).sort((left, right) => left - right);
-        };
-
-        const removeGalleryImagesByIndexes = async (indexes: number[]): Promise<void> => {
-          if (indexes.length === 0) {
-            return;
-          }
-
-          const deletedPaths = new Set<string>();
-
-          await Promise.all(
-            indexes.map(async (index) => {
-              const img = this.imageFiles[index];
-              if (!img || typeof img.filePath !== 'string') {
-                return;
-              }
-
-              try {
-                const openEditors = vscode.window.visibleTextEditors.filter((editor) => editor.document.uri.fsPath === img.filePath);
-                for (const editor of openEditors) {
-                  await vscode.window.showTextDocument(editor.document, editor.viewColumn, false);
-                  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-                }
-
-                await fs.unlink(img.filePath);
-                await removePersistedGalleryImageMeta(this.folderUri.fsPath, img.filePath);
-                deletedPaths.add(img.filePath);
-              } catch (err) {
-                // eslint-disable-next-line no-console
-                console.error('[ImageInspector] Failed to delete image file', img.filePath, err);
-              }
-            })
-          );
-
-          if (this.isDisposed) {
-            return;
-          }
-
-          if (deletedPaths.size > 0) {
-            const remainingImages = this.imageFiles.filter((img) => !deletedPaths.has(img.filePath));
-            this.imageFiles.length = 0;
-            this.imageFiles.push(...remainingImages);
-          }
-
-          await this.panel.webview.postMessage({
-            type: 'gallery-data',
-            images: this.imageFiles,
-            resetSelection: true
-          });
-        };
-
         // Handle explicit gallery data requests from the webview.
         if (message.type === 'request-gallery-data') {
           this.panel.webview.postMessage({
@@ -2608,9 +2629,8 @@ class ImageFolderGalleryPanel {
           return;
         }
         // Handle image removal requests.
-        if (message.type === 'remove-image' && Array.isArray(message.indexes)) {
-          const indexes = normalizeGalleryIndexes(message.indexes);
-          void removeGalleryImagesByIndexes(indexes);
+        if (message.type === 'remove-image' && Array.isArray(message.filePaths)) {
+          void this.deleteGalleryImages(message.filePaths);
           return;
         }
         // Handle comparison opening from the gallery toolbar.
@@ -3738,6 +3758,7 @@ async function getWebviewImageSource(
     const sharp = await getSharp();
     const sourceBuffer = await fs.readFile(filePath);
     const previewBuffer = await sharp(sourceBuffer)
+      .autoOrient()
       .png()
       .toBuffer();
     previewSource = toPngDataUri(previewBuffer);
@@ -3849,11 +3870,9 @@ function resolveThemeAccentRgb(candidateColor: string): string {
  */
 function resolvePreviewBackgroundRgb(candidateColor: string): string {
   const normalizedColor = candidateColor.trim();
-  if (normalizedColor.length === 0) {
-    return hexColorToRgbTuple(getDefaultImageDetailsBackgroundHex());
-  }
-
-  return resolveThemeAccentRgb(normalizedColor);
+  return hexColorToRgbTuple(
+    /^#[0-9a-fA-F]{6}$/.test(normalizedColor) ? normalizedColor : getDefaultImageDetailsBackgroundHex()
+  );
 }
 
 /**

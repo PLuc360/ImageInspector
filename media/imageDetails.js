@@ -3530,6 +3530,7 @@ previewBody?.addEventListener('click', (event) => {
   // Display copied color feedback near the cursor.
   if (pipetteColorResult) {
     clearPipetteColorResultTimers();
+    pipetteColorResult.classList.remove('is-hidden', 'is-opacity-0');
     pipetteColorResult.style.display = 'block';
     pipetteColorResult.style.opacity = '1';
     // Place the bubble to the right of the loupe.

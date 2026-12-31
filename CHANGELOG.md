@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.21.0] - 2026-12-31
+### Changed
+- Gallery deletions now move files to the system trash. When the trash is unavailable, a confirmation is required before deleting permanently.
+- `Delete` and `Backspace` now only delete gallery images when the gallery itself has keyboard focus.
+- Text editors showing an image deleted from the gallery are no longer closed automatically.
+- Images hidden by gallery filters are now removed from the selection, so actions only apply to visible images.
+- Saved edits now keep EXIF data, color profile and density for single-page images. JPEG, lossy WebP and AVIF are saved in high quality, and lossless formats stay lossless. Edited files can be larger than before.
+
+### Fixed
+- Fixed `Backspace`/`Delete` deleting the selected gallery images while typing in the search field or working in another part of VS Code.
+- Fixed closely spaced gallery deletions possibly targeting the wrong files.
+- Fixed rotate, mirror and crop on photos with an EXIF orientation.
+- Fixed rotation of animated images, and vertical mirroring reversing their frame order.
+- Fixed undo/redo history being altered when saving an edit fails.
+- Fixed the color picker "copied" bubble only appearing for the first picked color.
+- Fixed `imageInspector.imageDetailsBackgroundColor` and the theme-adaptive default being ignored when an image is opened.
+- Fixed gallery searches such as `width>1000` not being updated while image metadata loads.
+- Fixed unreadable images staying on `Loading...` and keeping the gallery progress bar active.
+- Fixed previous/next navigation order being wrong after deleting images from the gallery.
+
 ## [1.20.2] - 2026-11-04
 ### Changed
 - The gallery empty state is now only shown once the folder is confirmed empty (no more flash while loading) and is centered with an icon, title and subtitle.

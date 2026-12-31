@@ -1514,6 +1514,10 @@
     selectionAnchorIndex = -1;
     localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
 
+    currentRenderedOrderIndexes = currentRenderedOrderIndexes
+      .filter((index) => !indexesToRemove.has(index))
+      .map((index) => index - countRemovedIndexesBefore(sortedIndexesToRemove, index));
+
     buildGalleryMenu();
 
     if (virtualGalleryState.enabled || galleryImages.length >= LARGE_GALLERY_RENDER_THRESHOLD) {
@@ -1570,16 +1574,17 @@
       return;
     }
 
+    // Resolve paths first: indexes shift as soon as the tiles are removed.
+    const filePaths = indexesToRemove.map((index) => galleryImages[index].filePath);
     removeImagesFromGallery(indexesToRemove);
     if (window.vscodeApi && typeof window.vscodeApi.postMessage === 'function') {
-      window.vscodeApi.postMessage({ type: 'remove-image', indexes: indexesToRemove });
+      window.vscodeApi.postMessage({ type: 'remove-image', filePaths });
     }
   }
 
   /**
    * Deletes the current selection using the same optimistic flow as the toolbar button.
-   * A short dedupe window avoids double-processing when both the webview keydown handler
-   * and the VS Code keybinding route fire for the same Delete key press.
+   * A short dedupe window avoids double-processing of repeated requests.
    * @returns {boolean} True when a deletion was scheduled.
    */
   function deleteCurrentSelection() {
@@ -1634,6 +1639,24 @@
   }
 
   /**
+   * Drops images hidden by the current filters from the selection, so that actions such as
+   * delete only ever apply to images the user can see.
+   */
+  function deselectHiddenImages() {
+    if (selectedIndexes.length === 0) {
+      return;
+    }
+
+    const visibleIndexes = new Set(currentRenderedOrderIndexes);
+    selectedIndexes = selectedIndexes.filter((index) => visibleIndexes.has(index));
+    if (!visibleIndexes.has(selectionAnchorIndex)) {
+      selectionAnchorIndex = -1;
+    }
+    localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+    updateSelectionToolbar();
+  }
+
+  /**
    * Renders the gallery grid with current filters and sort.
    */
   function renderGallery() {
@@ -1645,6 +1668,7 @@
     const images = getFilteredSortedImages();
     currentRenderedOrderIndexes = images.map(({ index }) => index);
     updateGalleryCount(images.length, galleryImages.length);
+    deselectHiddenImages();
 
     virtualGalleryState.enabled = shouldEnableVirtualGallery(images);
     virtualGalleryState.grid = virtualGalleryState.enabled && grid instanceof HTMLElement ? grid : null;
@@ -1989,6 +2013,7 @@
     }
 
     let requiresFullRerender = false;
+    const renderedIndexes = new Set(currentRenderedOrderIndexes);
     for (const { index, meta, previousName } of pendingMetaUpdates.values()) {
       const resolvedIndex = resolveMetaUpdateIndex(index, meta);
       if (resolvedIndex < 0) {
@@ -2001,6 +2026,7 @@
 
       const itemRequiresFullRerender = currentSort !== 'name'
         || hasActiveTypeFilters()
+        || renderedIndexes.has(resolvedIndex) !== matchesTextSearch(galleryImages[resolvedIndex])
         || (typeof meta.name === 'string' && meta.name !== (previousName ?? ''));
 
       if (itemRequiresFullRerender) {

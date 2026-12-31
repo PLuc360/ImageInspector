@@ -180,6 +180,8 @@ Available user settings:
   - Image metadata extraction via sharp
   - Runtime preview conversion for specific formats
   - Bounded runtime caches (converted previews and ICO data)
+- src/imageEditing.ts
+  - Raster edits (rotate, mirror, crop) preserving quality and metadata
 - src/webview/htmlBuilders.ts
   - Webview HTML builders
 - media/imageDetails.js
@@ -406,6 +408,8 @@ Paramètres utilisateur disponibles:
   - Lecture des métadonnées image via sharp
   - Conversion d'aperçu pour certains formats
   - Mise en cache bornée (aperçus convertis et données ICO)
+- src/imageEditing.ts
+  - Éditions raster (rotation, miroir, recadrage) préservant qualité et métadonnées
 - src/webview/htmlBuilders.ts
   - Construction HTML du webview
 - media/imageDetails.js
