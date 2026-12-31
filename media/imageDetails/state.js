@@ -53,6 +53,7 @@ const cropSensitivityInput = document.getElementById('crop-sensitivity');
 const cropApplyButton = document.getElementById('crop-apply');
 const transformUndoButton = document.getElementById('transform-undo');
 const transformRedoButton = document.getElementById('transform-redo');
+const deleteImageButton = document.getElementById('delete-image');
 const infoToggleButton = document.getElementById('info-toggle');
 const compareToolButton = document.getElementById('compare-tool');
 const compareSideBySideButton = document.getElementById('compare-side-by-side');

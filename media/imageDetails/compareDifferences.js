@@ -136,21 +136,21 @@ function centerPreviewOnActiveDifference() {
   }
 
   const activeRegion = compareDiffRegions[compareDiffCurrentIndex];
-  const targetImage = compareDiffOverlayTarget === 'right' ? compareImage : image;
-  if (!targetImage) {
+  if (!image) {
     return;
   }
 
-  const targetRect = targetImage.getBoundingClientRect();
-  const previewRect = preview.getBoundingClientRect();
-  if (targetRect.width <= 0 || targetRect.height <= 0 || previewRect.width <= 0 || previewRect.height <= 0) {
+  // Both images show the same region, so centering the main one is enough.
+  const targetRect = image.getBoundingClientRect();
+  const pane = getMainPaneRect();
+  if (targetRect.width <= 0 || targetRect.height <= 0 || pane.height <= 0) {
     return;
   }
 
   const targetCenterX = targetRect.left + ((activeRegion.minXRatio + activeRegion.maxXRatio) / 2) * targetRect.width;
   const targetCenterY = targetRect.top + ((activeRegion.minYRatio + activeRegion.maxYRatio) / 2) * targetRect.height;
-  const viewportCenterX = previewRect.left + preview.clientWidth / 2;
-  const viewportCenterY = previewRect.top + preview.clientHeight / 2;
+  const viewportCenterX = pane.left + pane.width / 2;
+  const viewportCenterY = pane.top + pane.height / 2;
 
   preview.scrollLeft += targetCenterX - viewportCenterX;
   preview.scrollTop += targetCenterY - viewportCenterY;
@@ -203,6 +203,7 @@ function drawCompareDifferenceRegionOnOverlay(overlayElement, overlayContext, ta
 
   overlayElement.style.left = `${String(Math.round(targetRect.left - previewRect.left))}px`;
   overlayElement.style.top = `${String(Math.round(targetRect.top - previewRect.top))}px`;
+  overlayElement.style.clipPath = targetImage.style.clipPath;
   overlayElement?.classList.remove('is-hidden');
 
   const shouldResetCanvasDimensions = clearCanvas

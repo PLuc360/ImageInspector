@@ -20,6 +20,65 @@ function isSideBySideCompareActive() {
   return compareViewMode === 'side-by-side' && hasComparisonImage();
 }
 
+/** Space between the two images in side-by-side mode. */
+const SIDE_BY_SIDE_GAP_PX = 14;
+
+/**
+ * Returns the visible area of the main image: the left half in side-by-side mode, else the whole preview.
+ *
+ * @returns {{ left: number, top: number, right: number, bottom: number, width: number, height: number }}
+ *   Rectangle in viewport coordinates, without scrollbars.
+ */
+function getMainPaneRect() {
+  const { left, top } = preview.getBoundingClientRect();
+  const width = isSideBySideCompareActive()
+    ? Math.max(1, Math.floor((preview.clientWidth - SIDE_BY_SIDE_GAP_PX) / 2))
+    : preview.clientWidth;
+  const height = preview.clientHeight;
+  return { left, top, right: left + width, bottom: top + height, width, height };
+}
+
+/**
+ * Gives each image its half of the preview.
+ *
+ * Both images share one scroll area, wide enough to scroll one image across one half. They are
+ * placed one half apart, so they always show the same region.
+ */
+function layoutSideBySideImages() {
+  const { clientWidth: imageWidth, clientHeight: imageHeight } = image;
+  if (imageWidth <= 0 || imageHeight <= 0) {
+    return;
+  }
+
+  compareImage.style.width = `${String(imageWidth)}px`;
+  compareImage.style.height = `${String(imageHeight)}px`;
+
+  // Scrollbars appearing after the first pass reduce the available size.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const pane = getMainPaneRect();
+    const left = Math.max(0, (pane.width - imageWidth) / 2);
+    const top = Math.max(0, (pane.height - imageHeight) / 2);
+    previewBody.style.width = `${String(Math.max(imageWidth, pane.width) + pane.width + SIDE_BY_SIDE_GAP_PX)}px`;
+    previewBody.style.height = `${String(Math.max(imageHeight, pane.height))}px`;
+    image.style.left = `${String(left)}px`;
+    compareImage.style.left = `${String(left + pane.width + SIDE_BY_SIDE_GAP_PX)}px`;
+    image.style.top = `${String(top)}px`;
+    compareImage.style.top = `${String(top)}px`;
+  }
+
+  clipSideBySideImages();
+}
+
+/**
+ * Hides the part of each image that overflows into the other half, for the current scroll position.
+ */
+function clipSideBySideImages() {
+  const pane = getMainPaneRect();
+  const imageRect = image.getBoundingClientRect();
+  image.style.clipPath = `inset(0 ${String(Math.max(0, imageRect.right - pane.right))}px 0 0)`;
+  compareImage.style.clipPath = `inset(0 0 0 ${String(Math.max(0, pane.left - imageRect.left))}px)`;
+}
+
 /**
  * Returns the icon SVG and tooltip title for the compare orientation toggle button.
  *
@@ -100,25 +159,12 @@ function applyCompareSplit() {
     compareImage?.classList.remove('is-hidden');
     compareDivider?.classList.add('is-hidden');
     compareDivider.classList.remove('is-horizontal');
-    compareImage.style.clipPath = 'none';
-    compareImage.style.left = '';
-    compareImage.style.top = '';
-
-    // Keep both previews at the exact same rendered size in side-by-side mode.
-    const renderedWidth = image.clientWidth;
-    const renderedHeight = image.clientHeight;
-    if (renderedWidth > 0 && renderedHeight > 0) {
-      compareImage.style.width = `${String(renderedWidth)}px`;
-      compareImage.style.height = `${String(renderedHeight)}px`;
-    } else {
-      compareImage.style.width = '';
-      compareImage.style.height = '';
-    }
-
+    layoutSideBySideImages();
     renderCompareDifferenceOverlay();
     return;
   }
 
+  image.style.clipPath = '';
   clearCompareDifferenceOverlay(false);
 
   if (!compareEnabled) {
@@ -285,7 +331,7 @@ function setCompareEnabled(isEnabled) {
 
   compareEnabled = isEnabled;
   updateCompareControlsUi();
-  applyCompareSplit();
+  updateView();
 }
 
 /**
@@ -307,7 +353,8 @@ function setCompareViewMode(nextMode) {
   }
 
   updateCompareControlsUi();
-  applyCompareSplit();
+  // The size of a fitted image depends on the mode.
+  updateView();
 
   if (isSideBySideCompareActive()) {
     scheduleCompareDifferenceAnalysis();
@@ -358,6 +405,7 @@ function clearComparisonImage() {
   compareImage.classList.add('is-hidden');
   compareDivider?.classList.add('is-hidden');
   previewBody?.classList.remove('side-by-side-mode');
+  image.style.clipPath = '';
   endCompareDividerDrag();
   compareImageLabel.textContent = 'No comparison image';
   compareEnabled = false;
@@ -366,4 +414,5 @@ function clearComparisonImage() {
   clearPendingCompareDividerSplitUpdate();
   updateCompareControlsUi();
   clearCompareDifferenceOverlay(true);
+  updateView();
 }

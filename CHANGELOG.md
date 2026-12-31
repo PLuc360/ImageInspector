@@ -5,8 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Added
+- `Delete` or the new toolbar button in Image Details now moves the displayed image to the system trash and shows the next one.
+- Added a context menu to Image Details and to the gallery: copy the image, copy its path, reveal it in the file manager, rename it or delete it. With several images selected in the gallery, it copies their paths or deletes them.
+
 ### Changed
 - Image Details now remembers the anti-aliasing state when moving to another image or reopening one.
+- Side-by-side comparison now zooms and pans both images together, each in its half of the view.
 
 ## [1.21.0] - 2026-12-31
 ### Added

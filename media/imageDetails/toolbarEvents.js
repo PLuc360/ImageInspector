@@ -98,6 +98,10 @@ bindClickAction(transformRedoButton, () => {
   redoLastTransform();
 });
 
+bindClickAction(deleteImageButton, () => {
+  postImageFileMessage('delete-image');
+});
+
 bindClickAction(infoToggleButton, () => {
   const isCurrentlyHidden = infoOverlay?.classList.contains('is-hidden') ?? true;
   setInfoOverlayVisible(isCurrentlyHidden);

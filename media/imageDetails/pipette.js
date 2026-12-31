@@ -240,7 +240,7 @@ previewBody?.addEventListener('pointermove', (event) => {
   const imageRect = image.getBoundingClientRect();
   const isPointerInsideImage =
     event.clientX >= imageRect.left &&
-    event.clientX < imageRect.right &&
+    event.clientX < Math.min(imageRect.right, getMainPaneRect().right) &&
     event.clientY >= imageRect.top &&
     event.clientY < imageRect.bottom;
 
@@ -384,6 +384,8 @@ pipetteButton?.addEventListener('click', (event) => {
 // Pick a pixel color on click and copy it to the clipboard.
 previewBody?.addEventListener('click', (event) => {
   if (!pipetteMode || !pipetteCanvas || !image) return;
+  // Only the main image can be read.
+  if (isSideBySideCompareActive() && event.clientX > getMainPaneRect().right) return;
   const bufferContext = ensurePipetteBufferContext();
   if (!bufferContext) {
     return;

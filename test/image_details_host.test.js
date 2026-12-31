@@ -10,6 +10,8 @@ const sharp = require('sharp');
 const { EditHistory } = require('../out/editHistory.js');
 const { activateExtension, waitFor } = require('./fake_vscode.js');
 
+let getRenameError;
+
 const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'image-inspector-details-'));
 let extension;
 
@@ -31,6 +33,8 @@ async function sendAndWaitForRender(panel, message) {
 before(() => {
   extension = activateExtension(inWork('storage'));
   extension.settings.saveEditsToOriginalFile = true;
+  // Requires the fake VS Code API.
+  ({ getRenameError } = require('../out/imageFileActions.js'));
 });
 
 after(() => fs.rmSync(workDirectory, { recursive: true, force: true }));
@@ -124,6 +128,59 @@ test('rapid edits on one file are applied in order', async () => {
   panel.receive({ type: 'rotate-image', direction: 'right' });
   panel.receive({ type: 'crop-image', bounds: { left: 0, top: 0, width: 8, height: 25 } });
   await waitFor(() => /8 × 25/.test(panel.webview.html));
+});
+
+test('deleting the displayed image shows the next one, then closes the last tab', async () => {
+  const names = ['a', 'b', 'c'].map((name) => inWork(`delete-${name}.png`));
+  for (const filePath of names) {
+    await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(filePath);
+  }
+  const isShown = (panel, filePath) => panel.webview.html.includes(`alt="${path.basename(filePath)}"`);
+  await extension.provider.openImageFromGallery(names.map((filePath) => ({ filePath })), 1, []);
+  const first = extension.openedPanels.at(-1);
+
+  // This tab was opened for the deleted file, so VS Code would close it.
+  first.receive({ type: 'delete-image', filePath: names[1] });
+  await waitFor(() => !fs.existsSync(names[1]));
+  const second = extension.openedPanels.at(-1);
+  assert.ok(first.disposed && second !== first && isShown(second, names[2]));
+
+  // The page still shows the previous image: its requests must not reach the next one.
+  second.receive({ type: 'delete-image', filePath: names[1] });
+  second.receive({ type: 'navigate-gallery-image', direction: 'prev' });
+  await waitFor(() => isShown(second, names[0]));
+  assert.ok(fs.existsSync(names[2]));
+
+  second.receive({ type: 'delete-image', filePath: names[0] });
+  await waitFor(() => !fs.existsSync(names[0]));
+  assert.ok(!second.disposed && isShown(second, names[2]));
+
+  second.receive({ type: 'delete-image', filePath: names[2] });
+  await waitFor(() => second.disposed);
+  assert.ok(!fs.existsSync(names[2]));
+});
+
+test('an image is renamed without replacing another file or changing its format', async () => {
+  const [oldPath, newPath, otherPath] = ['old.png', 'new.png', 'other.png'].map(inWork);
+  await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(oldPath);
+  fs.copyFileSync(oldPath, otherPath);
+  assert.match(await getRenameError(oldPath, 'other.png'), /already exists/);
+  assert.match(await getRenameError(oldPath, 'new.jpg'), /extension/);
+  assert.match(await getRenameError(oldPath, '../new.png'), /not allowed/);
+  assert.equal(await getRenameError(oldPath, 'OLD.png'), undefined);
+
+  await extension.provider.openImageFromGallery([{ filePath: otherPath }, { filePath: oldPath }], 0, []);
+  const panel = extension.openedPanels.at(-1);
+  panel.receive({ type: 'navigate-gallery-image', direction: 'next' });
+  await waitFor(() => panel.webview.html.includes('alt="old.png"'));
+  extension.newName = 'new.png';
+  panel.receive({ type: 'rename-image', filePath: oldPath });
+  await waitFor(() => panel.webview.html.includes('alt="new.png"'));
+  assert.ok(fs.existsSync(newPath) && !fs.existsSync(oldPath));
+  assert.match(panel.webview.html, /data-gallery-navigation-position-label="2 \/ 2"/);
+
+  panel.receive({ type: 'copy-image-paths', filePath: newPath });
+  assert.equal(extension.clipboard, newPath);
 });
 
 test('SVG files are rotated as markup', async () => {

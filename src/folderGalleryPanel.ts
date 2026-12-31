@@ -14,6 +14,7 @@ import {
   removePersistedGalleryImageMeta,
   resolveGalleryImageMeta
 } from './galleryCache';
+import { deleteImageFiles, handleImageMenuMessage } from './imageFileActions';
 import type { CompareViewMode, ImageDetailsCustomEditorProvider } from './imageDetailsEditor';
 import {
   compareFileNames,
@@ -23,6 +24,7 @@ import {
   scanFolderImages,
   sortByFileName
 } from './imageFiles';
+import { getWebviewImageSource } from './imageSources';
 import { getImageInspectorSettings, type ImageInspectorSettings } from './settings';
 import { getSharp } from './sharpLoader';
 import {
@@ -35,6 +37,10 @@ import {
 const NEW_IMAGES_BATCH_SIZE = 48;
 /** Kept short: an image added while still being written is reloaded by its next change. */
 const FOLDER_CHANGE_DELAY_MS = 50;
+
+const MENU_MESSAGE_TYPES = new Set([
+  'copy-image-paths', 'copy-image-result', 'rename-image', 'request-image-source', 'reveal-image'
+]);
 
 /**
  * Manages WebviewPanel instances for folder image galleries.
@@ -152,6 +158,30 @@ export class ImageFolderGalleryPanel {
    */
   static async notifyImageFileChanged(changedFilePath: string): Promise<void> {
     await ImageFolderGalleryPanel.activePanels.get(path.dirname(changedFilePath))?.refreshImage(changedFilePath);
+  }
+
+  /**
+   * Deletes an image displayed outside the gallery, and removes it from the gallery of its folder.
+   *
+   * @param filePath Absolute image file path.
+   * @returns True when the file no longer exists.
+   */
+  static async deleteImage(filePath: string): Promise<boolean> {
+    const gallery = ImageFolderGalleryPanel.activePanels.get(path.dirname(filePath));
+    const image = gallery?.imageFiles.find((candidate) => candidate.filePath === filePath);
+    if (!gallery || !image) {
+      return (await deleteImageFiles([filePath])).length === 0;
+    }
+
+    gallery.pendingDeletions.add(filePath);
+    await gallery.updateImageList([filePath], []);
+    const failedImages = await gallery.deleteFiles([image]);
+    gallery.pendingDeletions.delete(filePath);
+    if (failedImages.length > 0 && !gallery.isDisposed) {
+      await gallery.updateImageList([], failedImages);
+    }
+
+    return failedImages.length === 0;
   }
 
   /**
@@ -516,26 +546,7 @@ export class ImageFolderGalleryPanel {
       this.pendingDeletions.add(image.filePath);
     }
 
-    let failedImages = await this.deleteImageFiles(imagesToDelete, true);
-    if (failedImages.length > 0) {
-      const deleteLabel = 'Delete Permanently';
-      const target = failedImages.length === 1 ? `"${failedImages[0].name}"` : `${String(failedImages.length)} images`;
-      const choice = await vscode.window.showWarningMessage(
-        `Unable to move ${target} to the trash. Delete permanently instead?`,
-        { modal: true, detail: 'This action cannot be undone.' },
-        deleteLabel
-      );
-
-      if (choice === deleteLabel) {
-        failedImages = await this.deleteImageFiles(failedImages, false);
-        if (failedImages.length > 0) {
-          void vscode.window.showErrorMessage(
-            `Unable to delete: ${failedImages.map((image) => image.name).join(', ')}`
-          );
-        }
-      }
-    }
-
+    const failedImages = await this.deleteFiles(imagesToDelete);
     for (const image of imagesToDelete) {
       this.pendingDeletions.delete(image.filePath);
     }
@@ -555,28 +566,17 @@ export class ImageFolderGalleryPanel {
    * Deletes image files and their persisted gallery metadata.
    *
    * @param images Gallery images to delete.
-   * @param useTrash Whether files go to the system trash instead of being erased.
-   * @returns Images that could not be deleted.
+   * @returns Images that still exist.
    */
-  private async deleteImageFiles(images: readonly GalleryImageMeta[], useTrash: boolean): Promise<GalleryImageMeta[]> {
-    const failedImages: GalleryImageMeta[] = [];
-    await processWithConcurrencyLimit(images, 4, async (image) => {
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.file(image.filePath), { useTrash });
-      } catch (error) {
-        if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') {
-          return;
-        }
-
-        console.error('[ImageInspector] Failed to delete image file', image.filePath, error);
-        failedImages.push(image);
-        return;
+  private async deleteFiles(images: readonly GalleryImageMeta[]): Promise<GalleryImageMeta[]> {
+    const failedPaths = new Set(await deleteImageFiles(images.map((image) => image.filePath)));
+    for (const { filePath } of images) {
+      if (!failedPaths.has(filePath)) {
+        await removePersistedGalleryImageMeta(this.folderUri.fsPath, filePath);
       }
+    }
 
-      await removePersistedGalleryImageMeta(this.folderUri.fsPath, image.filePath);
-    });
-
-    return failedImages;
+    return images.filter((image) => failedPaths.has(image.filePath));
   }
 
   /**
@@ -846,6 +846,7 @@ export class ImageFolderGalleryPanel {
           filePaths?: unknown;
           indexes?: number[];
           mode?: unknown;
+          error?: unknown;
           navigationOrderIndexes?: unknown;
         };
         // Handle explicit gallery data requests from the webview.
@@ -876,6 +877,24 @@ export class ImageFolderGalleryPanel {
         // Handle image removal requests.
         if (message.type === 'remove-image' && Array.isArray(message.filePaths)) {
           void this.deleteGalleryImages(message.filePaths, message.revision);
+          return;
+        }
+        // Handle the context menu.
+        if (MENU_MESSAGE_TYPES.has(message.type)) {
+          const requestedPaths = Array.isArray(message.filePaths) ? message.filePaths : [];
+          const galleryPaths = new Set(this.imageFiles.map((image) => image.filePath));
+          const filePaths = requestedPaths.filter((filePath): filePath is string => galleryPaths.has(filePath));
+          if (message.type === 'rename-image' && filePaths.length === 1) {
+            void provider.renameImage(filePaths[0]);
+          } else if (message.type === 'request-image-source' && filePaths.length === 1) {
+            const [filePath] = filePaths;
+            const source = await getFileVersionInfo(filePath)
+              .then((version) => getWebviewImageSource(this.panel.webview, filePath, version))
+              .catch(() => '');
+            void this.panel.webview.postMessage({ type: 'image-source', filePath, source });
+          } else {
+            await handleImageMenuMessage(message, filePaths);
+          }
           return;
         }
         // Handle comparison opening from the gallery toolbar.

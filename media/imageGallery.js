@@ -77,8 +77,8 @@
     startIndex: -1,
     endIndex: -1
   };
-  let activeContextMenu = null;
-  let activeContextMenuCleanup = null;
+  /** Image being copied, whose source was requested from the host. */
+  let pendingImageSource = null;
   let activeDuplicateGroupKey = '';
   let activeDuplicateFocusIndex = 0;
   let selectionAnchorIndex = -1;
@@ -667,18 +667,16 @@
   }
 
   /**
-   * Closes the currently opened gallery context menu when present.
+   * Requests the full-size source of an image from the host.
+   *
+   * @param {string} filePath Image file path.
+   * @returns {Promise<string>} Image URI.
    */
-  function closeActiveContextMenu() {
-    if (typeof activeContextMenuCleanup === 'function') {
-      activeContextMenuCleanup();
-      return;
-    }
-
-    if (activeContextMenu && activeContextMenu.parentNode) {
-      activeContextMenu.parentNode.removeChild(activeContextMenu);
-    }
-    activeContextMenu = null;
+  function requestImageSource(filePath) {
+    return new Promise((resolve) => {
+      pendingImageSource = { filePath, resolve };
+      window.vscodeApi?.postMessage({ type: 'request-image-source', filePaths: [filePath] });
+    });
   }
 
   /**
@@ -1355,7 +1353,7 @@
    * @param {boolean} resetSelection Whether to clear the selection.
    */
   function setGalleryImages(images, revision, resetSelection) {
-    closeActiveContextMenu();
+    closeImageContextMenu();
     // Images added or removed in the folder shift the indexes.
     const selectedPaths = new Set(selectedIndexes.map((index) => galleryImages[index]?.filePath));
     galleryImages = images;
@@ -2289,6 +2287,10 @@
         }
       }
     }
+    if (msg.type === 'image-source' && msg.filePath === pendingImageSource?.filePath) {
+      pendingImageSource.resolve(msg.source);
+      pendingImageSource = null;
+    }
     if (msg.type === 'update-image-list') {
       applyImageListUpdate(msg);
     }
@@ -2363,7 +2365,6 @@
     const item = target.closest('.gallery-item');
     if (item instanceof HTMLElement) {
       event.preventDefault();
-      closeActiveContextMenu();
 
       const idx = parseInt(item.dataset.index ?? '-1', 10);
       if (isNaN(idx) || idx < 0) return;
@@ -2375,47 +2376,34 @@
         syncSelectionClasses();
       }
 
-      const indexesToRemove = selectedIndexes.includes(idx) && selectedIndexes.length > 1
-        ? [...selectedIndexes]
-        : [idx];
-      const removeLabel = indexesToRemove.length > 1
-        ? `Remove ${indexesToRemove.length} images`
-        : 'Remove image';
-
-      const menu = document.createElement('div');
-      menu.className = 'gallery-context-menu';
-      menu.textContent = removeLabel;
-      document.body.appendChild(menu);
-      activeContextMenu = menu;
-
-      const cursorOffsetPx = 6;
-      const viewportMarginPx = 8;
-      const maxLeft = Math.max(viewportMarginPx, window.innerWidth - menu.offsetWidth - viewportMarginPx);
-      const maxTop = Math.max(viewportMarginPx, window.innerHeight - menu.offsetHeight - viewportMarginPx);
-      const left = Math.min(Math.max(viewportMarginPx, event.clientX + cursorOffsetPx), maxLeft);
-      const top = Math.min(Math.max(viewportMarginPx, event.clientY + cursorOffsetPx), maxTop);
-      menu.style.left = `${String(left)}px`;
-      menu.style.top = `${String(top)}px`;
-
-      /**
-       * Closes and detaches the current context menu instance.
-       */
-      const removeMenu = () => {
-        if (menu.parentNode) {
-          menu.parentNode.removeChild(menu);
-        }
-        document.removeEventListener('click', removeMenu, true);
-        if (activeContextMenu === menu) {
-          activeContextMenu = null;
-          activeContextMenuCleanup = null;
+      // Use paths: the folder may change while the menu is open.
+      const filePaths = getOrderedSelectedIndexes().map((index) => galleryImages[index].filePath);
+      const post = (type) => window.vscodeApi?.postMessage({ type, filePaths });
+      const deleteEntry = {
+        label: filePaths.length > 1 ? `Delete ${String(filePaths.length)} images` : 'Delete image',
+        shortcut: 'Del',
+        run: () => {
+          const pathsToDelete = new Set(filePaths);
+          deleteSelectedImages(galleryImages.flatMap((image, index) => (pathsToDelete.has(image.filePath) ? [index] : [])));
         }
       };
-      activeContextMenuCleanup = removeMenu;
-      menu.addEventListener('click', () => {
-        deleteSelectedImages(indexesToRemove);
-        removeMenu();
-      });
-      setTimeout(() => document.addEventListener('click', removeMenu, true), 0);
+      showImageContextMenu(event, filePaths.length > 1
+        ? [
+          { label: `Copy ${String(filePaths.length)} paths`, run: () => post('copy-image-paths') },
+          null,
+          deleteEntry
+        ]
+        : [
+          {
+            label: 'Copy image',
+            run: () => copyImageToClipboard(requestImageSource(filePaths[0]).then(loadImageForCopy), window.vscodeApi)
+          },
+          { label: 'Copy path', run: () => post('copy-image-paths') },
+          { label: REVEAL_IMAGE_LABEL, run: () => post('reveal-image') },
+          null,
+          { label: 'Rename...', run: () => post('rename-image') },
+          deleteEntry
+        ]);
     }
   }, { passive: false });
 

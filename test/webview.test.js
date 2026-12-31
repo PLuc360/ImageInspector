@@ -201,6 +201,116 @@ test('side-by-side comparison finds each difference', options, async () => {
   assert.deepEqual(labels, ['0/0', '1/2', '2/2']);
 });
 
+test('side-by-side images show the same region when zoomed', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post }) => {
+    const images = ['preview-image', 'compare-image'].map((id) => document.getElementById(id));
+    const scroller = document.querySelector('.preview-scroll');
+    // Visible part of each image, in natural pixels, and its position on screen.
+    const read = () => images.map((element) => {
+      const rect = element.getBoundingClientRect();
+      const [, right = 0, , left = 0] = (/inset\(([^)]*)\)/.exec(element.style.clipPath)?.[1] ?? '').split(' ').map(parseFloat);
+      const view = scroller.getBoundingClientRect();
+      const start = Math.max(rect.left + left, view.left);
+      const end = Math.min(rect.right - right, view.left + scroller.clientWidth);
+      const scale = rect.width / element.naturalWidth;
+      return { start, end, from: (start - rect.left) / scale, to: (end - rect.left) / scale };
+    });
+    const check = () => {
+      const [first, second] = read();
+      const isClose = (a, b) => Math.abs(a - b) < 1;
+      return isClose(first.from, second.from) && isClose(first.to, second.to) && first.end < second.start && first.to > first.from;
+    };
+    // This headless mode renders no frame, so it does not report scrolling.
+    const settle = async () => {
+      await sleep(100);
+      scroller.dispatchEvent(new Event('scroll'));
+    };
+    post({ type: 'set-compare-image', source: images[0].src, label: 'same', mode: 'side-by-side' });
+    await sleep(300);
+    setFitMode();
+    await settle();
+    const states = [check()];
+    setZoom(6);
+    await settle();
+    states.push(check(), scroller.scrollWidth > scroller.clientWidth);
+    scroller.scrollLeft = 300;
+    scroller.scrollTop = 200;
+    await settle();
+    states.push(check(), read()[0].from > 40);
+    scroller.scrollLeft = 1e6;
+    await settle();
+    states.push(check(), Math.round(read()[1].to));
+
+    // A region selected on the right image is centered in both halves.
+    setZoom(1);
+    await settle();
+    const right = images[1].getBoundingClientRect();
+    zoomToSelection(right.left + 100, right.top + 100, right.left + 140, right.top + 140);
+    await settle();
+    const [{ from, to }] = read();
+    states.push(check(), Math.abs((from + to) / 2 - 120) < 1);
+
+    setCompareViewMode('split');
+    setFitMode();
+    await settle();
+    states.push(images[0].style.clipPath, Math.abs(images[0].getBoundingClientRect().left - images[1].getBoundingClientRect().left) < 1);
+    return states;
+  });
+  assert.deepEqual(result, [true, true, true, true, true, true, 256, true, true, '', true]);
+});
+
+test('Delete and the context menu act on the displayed image', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, press, runWorkers }) => {
+    const labels = () => [...document.querySelectorAll('.image-context-menu button')].map((item) => item.firstChild.textContent);
+    navigator.clipboard.write = async ([item]) => {
+      const bitmap = await createImageBitmap(await item.getType('image/png'));
+      window.copiedWidth = bitmap.width;
+    };
+    press(document.body, 'Delete');
+    press(document.getElementById('crop-sensitivity'), 'Delete');
+    document.getElementById('delete-image').click();
+    document.querySelector('.preview-body').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const opened = labels();
+    press(document.activeElement, 'ArrowDown');
+    const focused = document.activeElement.textContent;
+    document.querySelector('.image-context-menu button').click();
+    await sleep(500);
+    for (let attempt = 0; attempt < 10 && !window.copiedWidth; attempt += 1) {
+      await runWorkers();
+    }
+    return { opened: opened.length, focused, closed: labels().length, copiedWidth: window.copiedWidth, sent: sentMessages };
+  });
+  assert.deepEqual(result, {
+    opened: 5,
+    focused: 'Copy path',
+    closed: 0,
+    copiedWidth: 256,
+    sent: [{ type: 'delete-image', filePath: imagePath }, { type: 'delete-image', filePath: imagePath }, { type: 'copy-image-result', filePath: imagePath }]
+  });
+});
+
+test('the gallery menu targets the whole selection', options, () => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, names, image }) => {
+    post({ type: 'gallery-data', images: [image('a.png', 50), image('b.png', 50), image('c.png', 50)], revision: 0 });
+    await sleep(200);
+    const item = (name) => document.querySelector(`[data-name="${name}"]`);
+    const open = (name) => item(name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const labels = () => [...document.querySelectorAll('.image-context-menu button')].map((button) => button.firstChild.textContent);
+    open('c.png');
+    const single = labels().length;
+    item('a.png').click();
+    item('b.png').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    open('b.png');
+    const multiple = labels();
+    document.querySelector('.image-context-menu button:last-child').click();
+    await sleep(200);
+    return { single, multiple, names: names(), deleted: sentMessages.find((message) => message.type === 'remove-image').filePaths };
+  });
+  assert.deepEqual(result, {
+    single: 5, multiple: ['Copy 2 paths', 'Delete 2 images'], names: ['c.png'], deleted: ['/g/a.png', '/g/b.png']
+  });
+});
+
 test('structured searches follow metadata updates', options, () => {
   const steps = runInPage(galleryHtml, async ({ sleep, post, names, image, search }) => {
     post({ type: 'gallery-data', images: [image('a.png', 0), image('b.png', 0), image('c.png', 500)] });

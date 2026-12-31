@@ -12,6 +12,7 @@ import { watchFolderImages } from './folderWatcher';
 import { getIcoGalleryItems } from './icoFile';
 import { getImageDetails } from './imageDetails';
 import { type CropBounds, editRasterImage, type ImageEditOperation } from './imageEditing';
+import { handleImageMenuMessage, promptImageRename } from './imageFileActions';
 import {
   getFileVersionInfo,
   getImageLoadErrorMessage,
@@ -82,6 +83,8 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   private readonly context: vscode.ExtensionContext;
   private activePanel: vscode.WebviewPanel | undefined;
   private readonly openPanels = new Map<vscode.WebviewPanel, vscode.Uri>();
+  /** Image each tab was opened for: VS Code closes or replaces the tab when this file is deleted or renamed. */
+  private readonly documentPathByPanel = new WeakMap<vscode.WebviewPanel, string>();
   private readonly editQueueByFilePath = new Map<string, Promise<void>>();
   private readonly editHistory = new EditHistory();
   private readonly renderedVersionByPanel = new Map<vscode.WebviewPanel, string>();
@@ -148,6 +151,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
 
       const isNewPanel = !this.openPanels.has(webviewPanel);
       this.openPanels.set(webviewPanel, document.uri);
+      this.documentPathByPanel.set(webviewPanel, document.uri.fsPath);
       this.activePanel = webviewPanel;
 
       if (isNewPanel) {
@@ -156,7 +160,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             return;
           }
 
-          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number };
+          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number; filePath?: unknown; error?: unknown };
           const currentImageUri = this.openPanels.get(webviewPanel) ?? document.uri;
           if (webviewMessage.type === 'set-auto-crop-sensitivity') {
             if (typeof webviewMessage.value === 'number' && Number.isFinite(webviewMessage.value)) {
@@ -208,6 +212,20 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
               currentImageUri,
               webviewMessage.direction === 'prev' ? 'prev' : 'next'
             );
+            return;
+          }
+
+          // The next image may be loading: only act on the image the user was seeing.
+          if (webviewMessage.filePath !== currentImageUri.fsPath) {
+            return;
+          }
+
+          if (webviewMessage.type === 'delete-image') {
+            this.enqueueFileEdit(currentImageUri, () => this.deleteDisplayedImage(webviewPanel, currentImageUri));
+          } else if (webviewMessage.type === 'rename-image') {
+            void this.renameImage(currentImageUri.fsPath);
+          } else {
+            void handleImageMenuMessage(webviewMessage, [currentImageUri.fsPath]);
           }
         });
 
@@ -402,11 +420,143 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       return;
     }
 
-    const nextUri = vscode.Uri.file(navigationState.orderedFilePaths[nextIndex]);
-    this.setGalleryNavigationForPanel(panel, navigationState.orderedFilePaths, nextIndex);
-    this.openPanels.set(panel, nextUri);
-    panel.title = path.basename(nextUri.fsPath);
-    await this.renderPanelContent(panel, nextUri);
+    await this.showImageInPanel(panel, navigationState.orderedFilePaths, nextIndex);
+  }
+
+  /**
+   * Displays another image of the gallery order in a panel.
+   *
+   * @param panel Target webview panel.
+   * @param orderedFilePaths Gallery file paths ordered as rendered in the gallery.
+   * @param position Position of the image to display.
+   */
+  private async showImageInPanel(
+    panel: vscode.WebviewPanel,
+    orderedFilePaths: string[],
+    position: number
+  ): Promise<void> {
+    const imageUri = vscode.Uri.file(orderedFilePaths[position]);
+    this.setGalleryNavigationForPanel(panel, orderedFilePaths, position);
+    this.openPanels.set(panel, imageUri);
+    panel.title = path.basename(imageUri.fsPath);
+    await this.renderPanelContent(panel, imageUri);
+  }
+
+  /**
+   * Opens an image in its own tab, with previous/next navigation.
+   *
+   * @param orderedFilePaths File paths in navigation order.
+   * @param position Position of the image to open.
+   * @param viewColumn Editor column, the active one by default.
+   */
+  private async openImageWithNavigation(
+    orderedFilePaths: string[],
+    position: number,
+    viewColumn?: vscode.ViewColumn
+  ): Promise<void> {
+    const imageUri = vscode.Uri.file(orderedFilePaths[position]);
+    this.pendingGalleryNavigationByUri.set(imageUri.toString(), { orderedFilePaths, currentPosition: position });
+    await vscode.commands.executeCommand(
+      'vscode.openWith',
+      imageUri,
+      ImageDetailsCustomEditorProvider.viewType,
+      viewColumn
+    );
+  }
+
+  /**
+   * Deletes the displayed image and shows the next one, or the previous one at the end.
+   *
+   * @param panel Panel displaying the image.
+   * @param imageUri Image to delete.
+   */
+  private async deleteDisplayedImage(panel: vscode.WebviewPanel, imageUri: vscode.Uri): Promise<void> {
+    const filePath = imageUri.fsPath;
+    if (this.openPanels.get(panel)?.fsPath !== filePath) {
+      return;
+    }
+
+    const orderedPaths = this.galleryNavigationByPanel.get(panel)?.orderedFilePaths ?? [];
+    const position = orderedPaths.indexOf(filePath);
+    const remainingPaths = orderedPaths.filter((candidatePath) => candidatePath !== filePath);
+    if (position === -1 || remainingPaths.length === 0) {
+      if (await ImageFolderGalleryPanel.deleteImage(filePath)) {
+        panel.dispose();
+      }
+      return;
+    }
+
+    const nextPosition = Math.min(position, remainingPaths.length - 1);
+    const nextPath = remainingPaths[nextPosition];
+    try {
+      if (this.documentPathByPanel.get(panel) === filePath) {
+        // VS Code closes this tab with its file, so the next image needs its own.
+        await this.openImageWithNavigation(remainingPaths, nextPosition, panel.viewColumn);
+        panel.dispose();
+      } else {
+        await this.showImageInPanel(panel, remainingPaths, nextPosition);
+      }
+    } catch (error) {
+      panel.webview.html = buildErrorWebview(getImageLoadErrorMessage(nextPath, error));
+    }
+
+    if (!await ImageFolderGalleryPanel.deleteImage(filePath)) {
+      const nextPanel = this.findPanelForUri(vscode.Uri.file(nextPath));
+      if (nextPanel) {
+        this.updatePanelNavigation(nextPanel, orderedPaths);
+      }
+    }
+  }
+
+  /**
+   * Asks for a new name, renames the image and updates the panels displaying it.
+   *
+   * @param filePath Absolute image file path.
+   */
+  async renameImage(filePath: string): Promise<void> {
+    const newPath = await promptImageRename(filePath);
+    if (!newPath) {
+      return;
+    }
+
+    const imageUri = vscode.Uri.file(filePath);
+    const newUri = vscode.Uri.file(newPath);
+    this.enqueueFileEdit(imageUri, async () => {
+      const panels = Array.from(this.openPanels)
+        .filter(([, openedUri]) => openedUri.fsPath === filePath)
+        .map(([panel]) => panel);
+      const renamePath = (candidatePath: string): string => (candidatePath === filePath ? newPath : candidatePath);
+
+      // VS Code replaces the tabs opened for this file: let the new ones keep the navigation.
+      const replacedPanel = panels.find((panel) => this.documentPathByPanel.get(panel) === filePath);
+      const replacedNavigation = replacedPanel && this.galleryNavigationByPanel.get(replacedPanel);
+      if (replacedNavigation) {
+        this.pendingGalleryNavigationByUri.set(newUri.toString(), {
+          orderedFilePaths: replacedNavigation.orderedFilePaths.map(renamePath),
+          currentPosition: replacedNavigation.currentPosition
+        });
+      }
+
+      try {
+        await vscode.workspace.fs.rename(imageUri, newUri, { overwrite: false });
+      } catch (error) {
+        this.pendingGalleryNavigationByUri.delete(newUri.toString());
+        this.showEditError('Unable to rename the image.', filePath, error);
+        return;
+      }
+
+      invalidateFileCaches(filePath);
+      for (const navigation of this.galleryNavigationByPanel.values()) {
+        navigation.orderedFilePaths = navigation.orderedFilePaths.map(renamePath);
+      }
+      for (const panel of panels) {
+        if (this.openPanels.has(panel) && this.documentPathByPanel.get(panel) !== filePath) {
+          this.openPanels.set(panel, newUri);
+          panel.title = path.basename(newPath);
+          await this.renderPanelContent(panel, newUri);
+        }
+      }
+    });
   }
 
   /**
@@ -630,17 +780,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       .map((index) => imageFiles[index]?.filePath)
       .filter((filePath): filePath is string => typeof filePath === 'string' && filePath.length > 0);
 
-    const currentImageUri = vscode.Uri.file(imageFiles[safeSelectedIndex].filePath);
-    this.pendingGalleryNavigationByUri.set(currentImageUri.toString(), {
-      orderedFilePaths,
-      currentPosition
-    });
-
-    await vscode.commands.executeCommand(
-      'vscode.openWith',
-      currentImageUri,
-      ImageDetailsCustomEditorProvider.viewType
-    );
+    await this.openImageWithNavigation(orderedFilePaths, currentPosition);
   }
 
   /**
@@ -677,25 +817,35 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
         continue;
       }
 
-      const currentPosition = orderedFilePaths.findIndex((filePath) => filePath === openedUri.fsPath);
-      const hasNavigation = currentPosition >= 0 && orderedFilePaths.length > 1;
-
-      if (hasNavigation) {
-        this.setGalleryNavigationForPanel(panel, orderedFilePaths, currentPosition);
-      } else {
-        this.galleryNavigationByPanel.delete(panel);
-      }
-
-      void panel.webview.postMessage({
-        type: 'update-gallery-navigation',
-        navigation: {
-          enabled: hasNavigation,
-          hasPrevious: hasNavigation && currentPosition > 0,
-          hasNext: hasNavigation && currentPosition < orderedFilePaths.length - 1,
-          positionLabel: hasNavigation ? `${String(currentPosition + 1)} / ${String(orderedFilePaths.length)}` : ''
-        }
-      });
+      this.updatePanelNavigation(panel, orderedFilePaths);
     }
+  }
+
+  /**
+   * Replaces the navigation order of a panel, keeping its displayed image.
+   *
+   * @param panel Target webview panel.
+   * @param orderedFilePaths File paths in navigation order.
+   */
+  private updatePanelNavigation(panel: vscode.WebviewPanel, orderedFilePaths: string[]): void {
+    const currentPosition = orderedFilePaths.indexOf(this.openPanels.get(panel)?.fsPath ?? '');
+    const hasNavigation = currentPosition >= 0 && orderedFilePaths.length > 1;
+
+    if (hasNavigation) {
+      this.setGalleryNavigationForPanel(panel, orderedFilePaths, currentPosition);
+    } else {
+      this.galleryNavigationByPanel.delete(panel);
+    }
+
+    void panel.webview.postMessage({
+      type: 'update-gallery-navigation',
+      navigation: {
+        enabled: hasNavigation,
+        hasPrevious: hasNavigation && currentPosition > 0,
+        hasNext: hasNavigation && currentPosition < orderedFilePaths.length - 1,
+        positionLabel: hasNavigation ? `${String(currentPosition + 1)} / ${String(orderedFilePaths.length)}` : ''
+      }
+    });
   }
 
   /**

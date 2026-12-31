@@ -167,6 +167,25 @@ test('a file being deleted does not come back in the gallery', async () => {
   await waitFor(() => !fs.existsSync(inGallery('e.png')));
 });
 
+test('an image deleted from Image Details leaves the gallery', async () => {
+  fs.copyFileSync(inGallery('d.png'), inGallery('f.png'));
+  extension.reportFileChange(inGallery('f.png'));
+  await waitFor(async () => (await listNames()).includes(',f.png'));
+  const details = await extension.openImage(inGallery('f.png'));
+  details.receive({ type: 'delete-image', filePath: inGallery('f.png') });
+  await waitFor(() => details.disposed);
+  assert.ok(!fs.existsSync(inGallery('f.png')));
+  assert.deepEqual(panel.posted.at(-1).removedPaths, [inGallery('f.png')]);
+  assert.equal(await listNames(), 'c.png,d.png,unreadable.png');
+});
+
+test('the context menu only acts on gallery images', async () => {
+  await panel.receive({ type: 'copy-image-paths', filePaths: [inGallery('c.png'), path.join(workDirectory, 'x.png'), inGallery('d.png')] });
+  assert.equal(extension.clipboard, `${inGallery('c.png')}\n${inGallery('d.png')}`);
+  await panel.receive({ type: 'request-image-source', filePaths: [inGallery('c.png')] });
+  assert.match(panel.posted.at(-1).source, /c\.png\?v=/);
+});
+
 test('a permanent deletion requires a confirmation', async (context) => {
   context.mock.method(console, 'error', () => {});
   extension.trashAvailable = false;

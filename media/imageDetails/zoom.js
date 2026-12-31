@@ -85,16 +85,22 @@ function zoomToSelection(startClientX, startClientY, endClientX, endClientY) {
   }
 
   const imageRect = image.getBoundingClientRect();
-  const previewRect = preview.getBoundingClientRect();
+  const pane = getMainPaneRect();
+  if (isSideBySideCompareActive() && startClientX > pane.right) {
+    // The selection was drawn on the right image, which shows the same region.
+    startClientX -= pane.width + SIDE_BY_SIDE_GAP_PX;
+    endClientX -= pane.width + SIDE_BY_SIDE_GAP_PX;
+  }
   const currentZoom = getDisplayedZoom();
 
   if (currentZoom <= 0 || imageRect.width <= 0 || imageRect.height <= 0) {
     return;
   }
 
-  const clampedStartX = clamp(startClientX, imageRect.left, imageRect.right);
+  const visibleRight = Math.min(imageRect.right, pane.right);
+  const clampedStartX = clamp(startClientX, imageRect.left, visibleRight);
   const clampedStartY = clamp(startClientY, imageRect.top, imageRect.bottom);
-  const clampedEndX = clamp(endClientX, imageRect.left, imageRect.right);
+  const clampedEndX = clamp(endClientX, imageRect.left, visibleRight);
   const clampedEndY = clamp(endClientY, imageRect.top, imageRect.bottom);
 
   const selectedDisplayWidth = Math.abs(clampedEndX - clampedStartX);
@@ -111,8 +117,8 @@ function zoomToSelection(startClientX, startClientY, endClientX, endClientY) {
     return;
   }
 
-  const targetZoomForWidth = preview.clientWidth / selectedNaturalWidth;
-  const targetZoomForHeight = preview.clientHeight / selectedNaturalHeight;
+  const targetZoomForWidth = pane.width / selectedNaturalWidth;
+  const targetZoomForHeight = pane.height / selectedNaturalHeight;
   const targetZoom = clamp(Math.min(targetZoomForWidth, targetZoomForHeight), MIN_ZOOM, MAX_ZOOM);
 
   const selectionCenterClientX = (clampedStartX + clampedEndX) / 2;
@@ -128,11 +134,11 @@ function zoomToSelection(startClientX, startClientY, endClientX, endClientY) {
     }
 
     const nextImageRect = image.getBoundingClientRect();
-    const nextPreviewRect = preview.getBoundingClientRect();
+    const nextPane = getMainPaneRect();
     const targetClientX = nextImageRect.left + selectionCenterNaturalX * targetZoom;
     const targetClientY = nextImageRect.top + selectionCenterNaturalY * targetZoom;
-    const viewportCenterX = nextPreviewRect.left + preview.clientWidth / 2;
-    const viewportCenterY = nextPreviewRect.top + preview.clientHeight / 2;
+    const viewportCenterX = nextPane.left + nextPane.width / 2;
+    const viewportCenterY = nextPane.top + nextPane.height / 2;
 
     preview.scrollLeft += targetClientX - viewportCenterX;
     preview.scrollTop += targetClientY - viewportCenterY;
@@ -188,23 +194,23 @@ function applyFitSizing() {
     return;
   }
 
-  const viewportWidth = Math.max(1, preview.clientWidth);
-  const viewportHeight = Math.max(1, preview.clientHeight);
-  const sideBySideActive = isSideBySideCompareActive() && Boolean(compareImage);
-  const sideBySideGapPx = sideBySideActive ? 14 : 0;
-  const sideBySideHorizontalPaddingPx = sideBySideActive ? 24 : 0;
-  const fitScaleByWidth = sideBySideActive
-    ? (viewportWidth - sideBySideHorizontalPaddingPx - sideBySideGapPx) / (naturalWidth * 2)
-    : viewportWidth / naturalWidth;
-  const fitScale = Math.min(fitScaleByWidth, viewportHeight / naturalHeight);
+  const { width: viewportWidth, height: viewportHeight } = getMainPaneRect();
+  const sideBySideActive = isSideBySideCompareActive();
+  const marginPx = sideBySideActive ? 12 : 0;
+  const fitScale = Math.min((viewportWidth - marginPx) / naturalWidth, (viewportHeight - marginPx) / naturalHeight);
   const safeScale = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 1;
   const fitWidth = Math.max(1, Math.round(naturalWidth * safeScale));
 
-  previewBody.style.width = sideBySideActive ? 'max-content' : '100%';
-  previewBody.style.height = '100%';
   image.style.width = `${String(fitWidth)}px`;
   if (compareImage) {
     compareImage.style.width = `${String(fitWidth)}px`;
+  }
+
+  if (sideBySideActive) {
+    applyCompareSplit();
+  } else {
+    previewBody.style.width = '100%';
+    previewBody.style.height = '100%';
   }
 }
 
@@ -264,14 +270,18 @@ function updateView() {
     return;
   }
 
-  previewBody.style.width = 'max-content';
-  previewBody.style.height = 'max-content';
   if (image.naturalWidth > 0) {
     const renderedWidth = Math.round(image.naturalWidth * zoom);
     image.style.width = `${String(renderedWidth)}px`;
     if (compareImage) {
       compareImage.style.width = `${String(renderedWidth)}px`;
     }
+  }
+  if (isSideBySideCompareActive()) {
+    applyCompareSplit();
+  } else {
+    previewBody.style.width = 'max-content';
+    previewBody.style.height = 'max-content';
   }
   updatePanAvailability(true);
 

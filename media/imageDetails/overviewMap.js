@@ -84,17 +84,17 @@ function updateOverviewMapViewport() {
 
   const mapContentRect = getOverviewMapContentRect();
   const imageRect = image.getBoundingClientRect();
-  const previewRect = preview.getBoundingClientRect();
+  const pane = getMainPaneRect();
 
   if (!mapContentRect || imageRect.width <= 0 || imageRect.height <= 0) {
     hideOverviewMapViewport();
     return;
   }
 
-  const visibleLeftClient = Math.max(previewRect.left, imageRect.left);
-  const visibleTopClient = Math.max(previewRect.top, imageRect.top);
-  const visibleRightClient = Math.min(previewRect.right, imageRect.right);
-  const visibleBottomClient = Math.min(previewRect.bottom, imageRect.bottom);
+  const visibleLeftClient = Math.max(pane.left, imageRect.left);
+  const visibleTopClient = Math.max(pane.top, imageRect.top);
+  const visibleRightClient = Math.min(pane.right, imageRect.right);
+  const visibleBottomClient = Math.min(pane.bottom, imageRect.bottom);
 
   const visibleWidth = Math.max(0, visibleRightClient - visibleLeftClient);
   const visibleHeight = Math.max(0, visibleBottomClient - visibleTopClient);
@@ -153,7 +153,7 @@ function centerPreviewFromOverviewPointer(clientX, clientY) {
   }
 
   const imageRect = image.getBoundingClientRect();
-  const previewRect = preview.getBoundingClientRect();
+  const pane = getMainPaneRect();
   if (imageRect.width <= 0 || imageRect.height <= 0) {
     return;
   }
@@ -165,8 +165,8 @@ function centerPreviewFromOverviewPointer(clientX, clientY) {
 
   const targetClientX = imageRect.left + normalizedX * imageRect.width;
   const targetClientY = imageRect.top + normalizedY * imageRect.height;
-  const previewCenterX = previewRect.left + preview.clientWidth / 2;
-  const previewCenterY = previewRect.top + preview.clientHeight / 2;
+  const previewCenterX = pane.left + pane.width / 2;
+  const previewCenterY = pane.top + pane.height / 2;
 
   preview.scrollLeft += targetClientX - previewCenterX;
   preview.scrollTop += targetClientY - previewCenterY;

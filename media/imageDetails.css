@@ -274,19 +274,14 @@ body {
   background: var(--image-details-preview-background);
 }
 
+/* The script places the images: each one gets half of the preview. */
 .preview-body.side-by-side-mode {
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 12px;
+  display: block;
 }
 
 .preview-body.side-by-side-mode #preview-image,
 .preview-body.side-by-side-mode .compare-image {
-  position: relative;
-  left: auto;
-  top: auto;
-  clip-path: none;
+  position: absolute;
   box-shadow: 0 0 0 1px rgba(var(--toolbar-green-accent-rgb), 0.16);
 }
 

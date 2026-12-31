@@ -2,6 +2,18 @@
  * Keyboard, messages and initialization. Loaded last.
  */
 
+const IS_MAC = navigator.userAgent.includes('Mac');
+
+/**
+ * Requests an action on the displayed image file.
+ *
+ * @param {string} type Message type.
+ * @param {object} [fields] Additional message fields.
+ */
+function postImageFileMessage(type, fields = {}) {
+  vscode?.postMessage({ type, filePath: layoutElement?.dataset.filePath, ...fields });
+}
+
 window.addEventListener('keydown', (event) => {
   const key = event.key;
   const code = event.code;
@@ -70,7 +82,18 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (!galleryNavigationEnabled || shouldIgnoreGalleryNavigationTarget(event.target)) {
+  if (shouldIgnoreGalleryNavigationTarget(event.target)) {
+    return;
+  }
+
+  const isDeleteKey = key === 'Delete' || (IS_MAC && event.metaKey && key === 'Backspace');
+  if (isDeleteKey && !event.repeat && !cropMode) {
+    event.preventDefault();
+    postImageFileMessage('delete-image');
+    return;
+  }
+
+  if (!galleryNavigationEnabled) {
     return;
   }
 
@@ -88,6 +111,22 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     requestGalleryNavigation('next');
   }
+});
+
+preview?.addEventListener('contextmenu', (event) => {
+  showImageContextMenu(event, [
+    {
+      label: 'Copy image',
+      run: () => copyImageToClipboard(loadImageForCopy(image.currentSrc), {
+        postMessage: ({ error }) => postImageFileMessage('copy-image-result', { error })
+      })
+    },
+    { label: 'Copy path', run: () => postImageFileMessage('copy-image-paths') },
+    { label: REVEAL_IMAGE_LABEL, run: () => postImageFileMessage('reveal-image') },
+    null,
+    { label: 'Rename...', run: () => postImageFileMessage('rename-image') },
+    { label: 'Delete image', shortcut: IS_MAC ? '⌘⌫' : 'Del', run: () => postImageFileMessage('delete-image') }
+  ]);
 });
 
 galleryNavPrevButton?.addEventListener('click', () => {
@@ -237,6 +276,7 @@ if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
 
 preview?.addEventListener('scroll', () => {
   if (isSideBySideCompareActive()) {
+    clipSideBySideImages();
     renderCompareDifferenceOverlay();
   }
 
@@ -292,8 +332,7 @@ window.addEventListener('resize', () => {
     requestOverviewMapViewportUpdate();
     renderCropSelectionBox();
   }
-  // Redraw difference regions if side-by-side compare is active.
-  if (typeof isSideBySideCompareActive === 'function' && isSideBySideCompareActive()) {
-    renderCompareDifferenceOverlay();
+  if (!fitMode && isSideBySideCompareActive()) {
+    applyCompareSplit();
   }
 });

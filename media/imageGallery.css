@@ -520,24 +520,6 @@ body.vscode-high-contrast-light {
 .gallery-grid.thumb-size-500 { --thumb-size: 500px; }
 .gallery-grid.thumb-size-512 { --thumb-size: 512px; }
 
-.gallery-context-menu {
-  position: fixed;
-  z-index: 10000;
-  min-width: 120px;
-  background: var(--vscode-menu-background, #222);
-  color: var(--vscode-menu-foreground, #fff);
-  border: 1px solid var(--vscode-menu-border, rgba(255, 255, 255, 0.15));
-  padding: 6px 16px;
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-  cursor: pointer;
-  user-select: none;
-}
-
-.gallery-context-menu:hover {
-  background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
-}
-
 .gallery-item {
   display: flex;
   flex-direction: column;

@@ -34,6 +34,20 @@ function createWebviewNonce(): string {
 }
 
 /**
+ * Resolves the files of the image context menu.
+ *
+ * @param webview Target webview instance.
+ * @param mediaRootUri Media folder URI.
+ * @returns Webview URIs of the script and its stylesheet.
+ */
+function getContextMenuUris(webview: vscode.Webview, mediaRootUri: vscode.Uri): { script: string; style: string } {
+  return {
+    script: webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'contextMenu.js')).toString(),
+    style: webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'contextMenu.css')).toString()
+  };
+}
+
+/**
  * Represents the metadata displayed in the custom image editor.
  */
 export interface ImageDetailsViewModel {
@@ -123,6 +137,7 @@ export function buildCustomEditorWebview(
   const scriptUris = IMAGE_DETAILS_SCRIPTS.map((name) => (
     webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'imageDetails', `${name}.js`)).toString()
   ));
+  const contextMenuUris = getContextMenuUris(webview, mediaRootUri);
 
   const rows = [
      ['Name', details.fileName],
@@ -189,10 +204,12 @@ export function buildCustomEditorWebview(
   <title>Image Details</title>
   <link rel="stylesheet" href="${escapeHtml(styleUri.toString())}" />
   <link rel="stylesheet" href="${escapeHtml(webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'badge.css')).toString())}" />
+  <link rel="stylesheet" href="${escapeHtml(contextMenuUris.style)}" />
 </head>
 <body>
   <div
     class="layout"
+    data-file-path="${escapeHtml(details.absolutePath)}"
     data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
     data-preview-background-rgb="${escapeHtml(previewBackgroundRgb)}"
     data-save-edits-to-original-file="${saveEditsToOriginalFile ? 'true' : 'false'}"
@@ -324,6 +341,16 @@ export function buildCustomEditorWebview(
             <span class="icon" aria-hidden="true">?</span>
           </button>
         </div>
+        <div class="toolbar-group toolbar-group-file" role="group" aria-label="File controls">
+          <button id="delete-image" type="button" title="Delete image" aria-label="Delete image">
+            <span class="icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
+                <path d="M7 3.5h6l.55 1.5H17a.75.75 0 0 1 0 1.5h-.7l-.62 8.03A2 2 0 0 1 13.69 16H6.31a2 2 0 0 1-1.99-1.47L3.7 6.5H3a.75.75 0 0 1 0-1.5h3.45L7 3.5zM8 3.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M8 8v4.5M12 8v4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </button>
+        </div>
       </div>
       <div id="compare-controls" class="compare-controls${hasComparisonImage ? '' : ' is-hidden'}" aria-label="Comparison controls">
         <div class="compare-toolbar-group compare-toolbar-group-source" role="group" aria-label="Comparison source controls">
@@ -448,7 +475,7 @@ export function buildCustomEditorWebview(
       </div>
     </section>
   </div>
-  ${scriptUris.map((uri) => `<script src="${escapeHtml(uri)}" nonce="${nonce}"></script>`).join('\n  ')}
+  ${[contextMenuUris.script, ...scriptUris].map((uri) => `<script src="${escapeHtml(uri)}" nonce="${nonce}"></script>`).join('\n  ')}
 </body>
 </html>`;
 }
@@ -638,6 +665,7 @@ export function buildFolderGalleryWebview(
     `script-src ${webview.cspSource} 'nonce-${nonce}'`
   ].join('; ');
 
+  const contextMenuUris = getContextMenuUris(webview, mediaRootUri);
   const badgeCssUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'badge.css')).toString();
   return `<!doctype html>
 <html lang="en">
@@ -648,6 +676,7 @@ export function buildFolderGalleryWebview(
   <title>Gallery \u2013 ${escapeHtml(folderName)}</title>
   <link rel="stylesheet" href="${escapeHtml(styleUri.toString())}" />
   <link rel="stylesheet" href="${escapeHtml(badgeCssUri)}" />
+  <link rel="stylesheet" href="${escapeHtml(contextMenuUris.style)}" />
 </head>
 <body
   data-gallery-id="${escapeHtml(folderPath)}"
@@ -655,6 +684,7 @@ export function buildFolderGalleryWebview(
   style="--toolbar-green-accent-rgb: ${escapeHtml(themeAccentRgb)};"
 >
   ${contentBody}
+  <script src="${escapeHtml(contextMenuUris.script)}" nonce="${nonce}"></script>
   <script src="${escapeHtml(scriptUri.toString())}" nonce="${nonce}"></script>
 </body>
 </html>`;

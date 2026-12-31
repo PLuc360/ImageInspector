@@ -49,6 +49,10 @@ function createPanel() {
     },
     onDidChangeViewState: () => disposable,
     reveal() {},
+    dispose: () => {
+      panel.disposed = true;
+      panel.close?.();
+    },
     webview: {
       cspSource: 'file:',
       asWebviewUri: (uri) => uri,
@@ -71,7 +75,7 @@ function createPanel() {
 function activateExtension(storageDirectory) {
   const state = {
     commands: {}, provider: undefined, galleryPanel: undefined, settings: {}, deletions: [], trashAvailable: true, warningAnswer: undefined,
-    fileWatchers: new Set()
+    fileWatchers: new Set(), openedPanels: [], clipboard: '', newName: undefined
   };
   const vscode = {
     Uri,
@@ -93,12 +97,30 @@ function activateExtension(storageDirectory) {
       },
       registerWebviewPanelSerializer: () => disposable,
       onDidChangeActiveColorTheme: () => disposable,
-      createWebviewPanel: () => (state.galleryPanel = createPanel()),
+      createWebviewPanel: (_viewType, _title, _column, options) => {
+        state.galleryPanel = createPanel();
+        state.galleryPanel.webview.options = options;
+        return state.galleryPanel;
+      },
       showWarningMessage: async () => state.warningAnswer,
       showErrorMessage: async () => undefined,
-      showInformationMessage: async () => undefined
+      showInformationMessage: async () => undefined,
+      setStatusBarMessage: () => disposable,
+      showInputBox: async ({ validateInput }) => (await validateInput(state.newName) ? undefined : state.newName)
+    },
+    env: {
+      clipboard: {
+        writeText: async (text) => {
+          state.clipboard = text;
+        }
+      }
     },
     commands: {
+      executeCommand: async (name, uri) => {
+        if (name === 'vscode.openWith') {
+          state.openedPanels.push(await state.openImage(uri.fsPath));
+        }
+      },
       registerCommand: (name, callback) => {
         state.commands[name] = callback;
         return disposable;
@@ -122,6 +144,7 @@ function activateExtension(storageDirectory) {
         return watcher;
       },
       fs: {
+        rename: async (from, to) => fs.renameSync(from.fsPath, to.fsPath),
         createDirectory: async (uri) => fs.mkdirSync(uri.fsPath, { recursive: true }),
         delete: async (uri, { useTrash }) => {
           await new Promise((resolve) => setTimeout(resolve, 40));

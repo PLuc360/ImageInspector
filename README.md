@@ -98,9 +98,11 @@ Active when the Image Inspector custom editor is focused:
 - Ctrl/Cmd + - or Numpad Subtract: zoom out
 - Ctrl/Cmd + 0: reset zoom to 100%
 
-Webview shortcut:
+Webview shortcuts:
 
 - F: return to fit mode
+- Left/Right arrows: previous/next image of the gallery
+- Delete (Cmd + Backspace on macOS), or the trash button in the toolbar: move the displayed image to the trash and show the next one
 
 ## Detailed features
 
@@ -112,6 +114,17 @@ Webview shortcut:
 - Rectangle-based zoom selection
 - Fit / Reset 100%
 - Anti-aliasing toggle, remembered from one image to the next
+
+### Context menu
+
+Right-click an image in Image Details or in the gallery to:
+
+- Copy the image or its path
+- Reveal it in the system file manager
+- Rename it, keeping its extension
+- Move it to the trash
+
+With several images selected, the gallery menu copies their paths or deletes them.
 
 ### Editing tools
 
@@ -136,7 +149,7 @@ Webview shortcut:
 - Pick a comparison image from the toolbar or dedicated command
 - Interactive split slider
 - Vertical/horizontal split orientation
-- Dedicated side-by-side mode in the toolbar
+- Dedicated side-by-side mode in the toolbar, with synchronized zoom and panning
 - Automatic difference region detection with visual bounding boxes
 - Difference navigation controls (previous/next, one region at a time)
 - Difference overlay target control (left image, right image, both)
@@ -186,6 +199,8 @@ Available user settings:
   - Metadata extraction via sharp, previews and thumbnails
 - src/imageEditing.ts
   - Raster edits (rotate, mirror, crop) preserving quality and metadata
+- src/imageFileActions.ts, media/contextMenu.js
+  - File actions and context menu shared by Image Details and the gallery
 - src/webview/htmlBuilders.ts
   - Webview HTML builders
 - media/imageDetails/
@@ -360,6 +375,8 @@ Actifs quand le custom editor Image Inspector est focus:
 Raccourcis dans le webview:
 
 - F: retour en mode Fit
+- Flèches gauche/droite: image précédente/suivante de la galerie
+- Suppr (Cmd + Retour arrière sur macOS), ou le bouton corbeille de la toolbar: mettre l'image affichée à la corbeille et passer à la suivante
 
 ## Fonctionnalités détaillées
 
@@ -371,6 +388,17 @@ Raccourcis dans le webview:
 - Zoom de sélection via rectangle
 - Fit / Reset 100%
 - Activation de l'anticrénelage, mémorisée d'une image à l'autre
+
+### Menu contextuel
+
+Un clic droit sur une image, dans Image Details ou dans la galerie, permet de:
+
+- Copier l'image ou son chemin
+- L'afficher dans le gestionnaire de fichiers
+- La renommer, en gardant son extension
+- La mettre à la corbeille
+
+Avec plusieurs images sélectionnées, le menu de la galerie copie leurs chemins ou les supprime.
 
 ### Outils d'édition
 
@@ -395,7 +423,7 @@ Raccourcis dans le webview:
 - Sélection d'une image de comparaison depuis la toolbar ou la commande dédiée
 - Slider de séparation interactif
 - Orientation verticale ou horizontale
-- Mode côte à côte dédié dans la toolbar
+- Mode côte à côte dédié dans la toolbar, avec zoom et déplacement synchronisés
 - Détection automatique des zones de différences avec encadrement visuel
 - Navigation des différences (précédente/suivante, une zone à la fois)
 - Cible d'affichage des différences (image gauche, image droite, les deux)
@@ -445,6 +473,8 @@ Paramètres utilisateur disponibles:
   - Lecture des métadonnées via sharp, aperçus et miniatures
 - src/imageEditing.ts
   - Éditions raster (rotation, miroir, recadrage) préservant qualité et métadonnées
+- src/imageFileActions.ts, media/contextMenu.js
+  - Actions sur les fichiers et menu contextuel, communs à Image Details et à la galerie
 - src/webview/htmlBuilders.ts
   - Construction HTML du webview
 - media/imageDetails/
