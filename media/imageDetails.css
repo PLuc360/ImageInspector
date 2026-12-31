@@ -864,6 +864,15 @@ table {
   font-size: 0.76rem;
 }
 
+.pipette-color-format {
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font-family: inherit;
+  font-size: inherit;
+}
+
 .pipette-hover-info.is-hidden {
   display: none;
 }

@@ -88,6 +88,37 @@ function formatHexColor(red, green, blue) {
 }
 
 /**
+ * Formats a color in the format chosen by the user.
+ *
+ * @param {number} red Red channel value (0–255).
+ * @param {number} green Green channel value (0–255).
+ * @param {number} blue Blue channel value (0–255).
+ * @returns {string} CSS color, e.g. '#ff8040', 'rgb(255, 128, 64)' or 'hsl(20, 100%, 63%)'.
+ */
+function formatPickedColor(red, green, blue) {
+  const format = pipetteColorFormatSelect?.value;
+  if (format === 'rgb') {
+    return `rgb(${String(red)}, ${String(green)}, ${String(blue)})`;
+  }
+  if (format !== 'hsl') {
+    return formatHexColor(red, green, blue);
+  }
+
+  const max = Math.max(red, green, blue) / 255;
+  const min = Math.min(red, green, blue) / 255;
+  const range = max - min;
+  const lightness = (max + min) / 2;
+  const saturation = range === 0 ? 0 : range / (1 - Math.abs(2 * lightness - 1));
+  let hue = 0;
+  if (range > 0) {
+    const [r, g, b] = [red / 255, green / 255, blue / 255];
+    hue = max === r ? (g - b) / range : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  }
+  const degrees = Math.round(hue * 60 + 360) % 360;
+  return `hsl(${String(degrees)}, ${String(Math.round(saturation * 100))}%, ${String(Math.round(lightness * 100))}%)`;
+}
+
+/**
  * Shows or hides the pipette hover info panel.
  *
  * @param {boolean} isVisible Whether the panel should be visible.
@@ -131,7 +162,7 @@ function updatePipetteHoverInfo(x, y, pixelData) {
 
   const hexColor = formatHexColor(pixelData[0], pixelData[1], pixelData[2]);
   pipetteHoverPosition.textContent = `${String(x)}, ${String(y)}`;
-  pipetteHoverColor.textContent = hexColor;
+  pipetteHoverColor.textContent = formatPickedColor(pixelData[0], pixelData[1], pixelData[2]);
   pipetteHoverSwatch.classList.remove('pipette-hover-swatch-transparent');
   pipetteHoverSwatch.style.background = hexColor;
 }
@@ -400,13 +431,14 @@ previewBody?.addEventListener('click', (event) => {
   if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight) return;
   const pixel = bufferContext.getImageData(x, y, 1, 1).data;
   const hex = formatHexColor(pixel[0], pixel[1], pixel[2]);
+  const pickedColor = formatPickedColor(pixel[0], pixel[1], pixel[2]);
   // Copy to clipboard.
   if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(hex).catch(() => {});
+    navigator.clipboard.writeText(pickedColor).catch(() => {});
   } else {
     // Fallback for older browsers using a hidden textarea.
     const textarea = document.createElement('textarea');
-    textarea.value = hex;
+    textarea.value = pickedColor;
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
     document.body.appendChild(textarea);
@@ -433,7 +465,7 @@ previewBody?.addEventListener('click', (event) => {
 
     const copiedLabel = document.createElement('span');
     copiedLabel.className = 'pipette-color-result-label';
-    copiedLabel.textContent = `${hex} `;
+    copiedLabel.textContent = `${pickedColor} `;
     const copiedSuffix = document.createElement('small');
     copiedSuffix.textContent = '(copied)';
     copiedLabel.appendChild(copiedSuffix);

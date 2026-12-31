@@ -2,7 +2,7 @@
   "name": "image-inspector",
   "displayName": "Image Inspector",
   "description": "Displays image information (dimensions, size, format, metadata).",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "publisher": "pierre-luc-guegan",
   "icon": "assets/icon.png",
   "repository": {
@@ -25,19 +25,45 @@
         "viewType": "imageInspector.previewEditor",
         "displayName": "Image Details Preview",
         "selector": [
-          { "filenamePattern": "*.avif" },
-          { "filenamePattern": "*.bmp" },
-          { "filenamePattern": "*.gif" },
-          { "filenamePattern": "*.heic" },
-          { "filenamePattern": "*.heif" },
-          { "filenamePattern": "*.ico" },
-          { "filenamePattern": "*.jpeg" },
-          { "filenamePattern": "*.jpg" },
-          { "filenamePattern": "*.png" },
-          { "filenamePattern": "*.svg" },
-          { "filenamePattern": "*.tif" },
-          { "filenamePattern": "*.tiff" },
-          { "filenamePattern": "*.webp" }
+          {
+            "filenamePattern": "*.avif"
+          },
+          {
+            "filenamePattern": "*.bmp"
+          },
+          {
+            "filenamePattern": "*.gif"
+          },
+          {
+            "filenamePattern": "*.heic"
+          },
+          {
+            "filenamePattern": "*.heif"
+          },
+          {
+            "filenamePattern": "*.ico"
+          },
+          {
+            "filenamePattern": "*.jpeg"
+          },
+          {
+            "filenamePattern": "*.jpg"
+          },
+          {
+            "filenamePattern": "*.png"
+          },
+          {
+            "filenamePattern": "*.svg"
+          },
+          {
+            "filenamePattern": "*.tif"
+          },
+          {
+            "filenamePattern": "*.tiff"
+          },
+          {
+            "filenamePattern": "*.webp"
+          }
         ],
         "priority": "default"
       }
@@ -48,7 +74,12 @@
       "properties": {
         "imageInspector.toolbarPosition": {
           "type": "string",
-          "enum": ["top", "bottom", "left", "right"],
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ],
           "default": "top",
           "description": "Position of the toolbar in the image inspector webview (top, bottom, left, right)."
         },
@@ -75,6 +106,16 @@
           "type": "boolean",
           "default": true,
           "description": "When enabled, rotation actions in Image Details overwrite the original image file on disk."
+        },
+        "imageInspector.pipetteColorFormat": {
+          "type": "string",
+          "enum": [
+            "hex",
+            "rgb",
+            "hsl"
+          ],
+          "default": "hex",
+          "description": "Format of the color displayed and copied by the color picker. Also adjustable in the Image Details info panel while the color picker is active."
         },
         "imageInspector.pipetteLoupeDiameter": {
           "type": "number",

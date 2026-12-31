@@ -98,6 +98,10 @@ bindClickAction(transformRedoButton, () => {
   redoLastTransform();
 });
 
+pipetteColorFormatSelect?.addEventListener('change', () => {
+  vscode?.postMessage({ type: 'set-pipette-color-format', format: pipetteColorFormatSelect.value });
+});
+
 bindClickAction(deleteImageButton, () => {
   postImageFileMessage('delete-image');
 });

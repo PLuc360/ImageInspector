@@ -3,6 +3,7 @@
  */
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { readExifSummary } from './exif';
 import { FileCache } from './fileCache';
 import { parseIcoEntries } from './icoFile';
 import { type FileVersionInfo, formatBytes, getFileVersionInfo, getLowercaseExtension } from './imageFiles';
@@ -46,7 +47,8 @@ export async function getImageDetails(
       space: metadata.space ?? 'Unknown',
       channels: metadata.channels ?? 0,
       hasAlpha: Boolean(metadata.hasAlpha),
-      density: metadata.density
+      density: metadata.density,
+      exif: readExifSummary(metadata.exif)
     };
 
     imageDetailsCache.set(resolvedFileVersion.key, details);

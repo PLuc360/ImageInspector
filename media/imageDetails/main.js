@@ -224,6 +224,10 @@ window.addEventListener('message', (event) => {
           zoomAtMaxImageZoom: message.settings.pipetteLoupeZoomAtMaxImageZoom
         });
 
+        if (pipetteColorFormatSelect && typeof message.settings.pipetteColorFormat === 'string') {
+          pipetteColorFormatSelect.value = message.settings.pipetteColorFormat;
+        }
+
         if (pipetteMode) {
           refreshPipetteImageBuffer();
         }
@@ -268,6 +272,17 @@ if (compareSlider) {
 updateSelectionModeUi();
 updateCropModeUi();
 updateView();
+
+if (galleryNavigationEnabled && image) {
+  // The neighbors are worth preparing even when this image is unreadable.
+  if (image.complete) {
+    postImageFileMessage('image-displayed');
+  } else {
+    for (const eventName of ['load', 'error']) {
+      image.addEventListener(eventName, () => postImageFileMessage('image-displayed'), { once: true });
+    }
+  }
+}
 
 if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
   refreshPipetteImageBuffer();

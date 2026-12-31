@@ -160,6 +160,28 @@ test('deleting the displayed image shows the next one, then closes the last tab'
   assert.ok(!fs.existsSync(names[2]));
 });
 
+test('the neighbors of the displayed image are prepared', async (context) => {
+  const names = ['a', 'b', 'c'].map((name) => inWork(`neighbor-${name}.tif`));
+  for (const filePath of names) {
+    await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } })
+      .withExif({ IFD0: { Model: 'Test <camera>' } }).tiff().toFile(filePath);
+  }
+  await extension.provider.openImageFromGallery(names.map((filePath) => ({ filePath })), 1, []);
+  const panel = extension.openedPanels.at(-1);
+
+  const readFile = context.mock.method(fs.promises, 'readFile');
+  const readPaths = () => readFile.mock.calls.map((call) => call.arguments[0]);
+  panel.receive({ type: 'image-displayed', filePath: names[1] });
+  // The metadata, then the conversion to PNG.
+  await waitFor(() => readPaths().length === 4);
+  assert.deepEqual(readPaths(), [names[2], names[2], names[0], names[0]]);
+  await waitFor(async () => {
+    panel.receive({ type: 'navigate-gallery-image', direction: 'next' });
+    return panel.webview.html.includes('alt="neighbor-c.tif"');
+  });
+  assert.equal(readPaths().length, 4);
+});
+
 test('an image is renamed without replacing another file or changing its format', async () => {
   const [oldPath, newPath, otherPath] = ['old.png', 'new.png', 'other.png'].map(inWork);
   await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(oldPath);

@@ -179,6 +179,16 @@ test('an image deleted from Image Details leaves the gallery', async () => {
   assert.equal(await listNames(), 'c.png,d.png,unreadable.png');
 });
 
+test('changing the image in Image Details selects it in the gallery', async () => {
+  const selections = () => panel.posted.filter((message) => message.type === 'select-image').map((message) => path.basename(message.filePath));
+  const count = selections().length;
+  const names = ['c.png', 'd.png'].map(inGallery);
+  await extension.provider.openImageFromGallery(names.map((filePath) => ({ filePath })), 0, []);
+  extension.openedPanels.at(-1).receive({ type: 'navigate-gallery-image', direction: 'next' });
+  await waitFor(() => selections().length === count + 2);
+  assert.deepEqual(selections().slice(count), ['c.png', 'd.png']);
+});
+
 test('the context menu only acts on gallery images', async () => {
   await panel.receive({ type: 'copy-image-paths', filePaths: [inGallery('c.png'), path.join(workDirectory, 'x.png'), inGallery('d.png')] });
   assert.equal(extension.clipboard, `${inGallery('c.png')}\n${inGallery('d.png')}`);

@@ -3,13 +3,27 @@
  */
 import * as vscode from 'vscode';
 
+export type PipetteColorFormat = 'hex' | 'rgb' | 'hsl';
+
+/**
+ * Checks a color format received from the settings or from a webview.
+ *
+ * @param value Candidate value.
+ * @returns True when the format is supported.
+ */
+export function isPipetteColorFormat(value: unknown): value is PipetteColorFormat {
+  return value === 'hex' || value === 'rgb' || value === 'hsl';
+}
+
 export interface ImageInspectorSettings {
   toolbarPosition: string;
   themeAccentRgb: string;
   previewBackgroundRgb: string;
   saveEditsToOriginalFile: boolean;
   autoCropSensitivity: number;
-  pipetteLoupeDiameter: number;  pipetteLoupeVirtualResolution: number;
+  pipetteColorFormat: PipetteColorFormat;
+  pipetteLoupeDiameter: number;
+  pipetteLoupeVirtualResolution: number;
   pipetteLoupeZoomAtMinImageZoom: number;
   pipetteLoupeZoomAtMaxImageZoom: number;
 }
@@ -27,12 +41,15 @@ export function getImageInspectorSettings(): ImageInspectorSettings {
   const themeAccentColor = imageInspectorConfig.get<string>('themeAccentColor', DEFAULT_THEME_ACCENT_HEX);
   const imageDetailsBackgroundColor = imageInspectorConfig.get<string>('imageDetailsBackgroundColor', '');
 
+  const pipetteColorFormat = imageInspectorConfig.get<string>('pipetteColorFormat', 'hex');
+
   return {
     toolbarPosition: imageInspectorConfig.get<string>('toolbarPosition', 'top'),
     themeAccentRgb: resolveThemeAccentRgb(themeAccentColor),
     previewBackgroundRgb: resolvePreviewBackgroundRgb(imageDetailsBackgroundColor),
     saveEditsToOriginalFile: imageInspectorConfig.get<boolean>('saveEditsToOriginalFile', true),
     autoCropSensitivity: clampInteger(imageInspectorConfig.get<number>('autoCropSensitivity', 12), 0, 64),
+    pipetteColorFormat: isPipetteColorFormat(pipetteColorFormat) ? pipetteColorFormat : 'hex',
     pipetteLoupeDiameter: clampInteger(imageInspectorConfig.get<number>('pipetteLoupeDiameter', 96), 48, 256),
     pipetteLoupeVirtualResolution: clampInteger(
       imageInspectorConfig.get<number>('pipetteLoupeVirtualResolution', 25),

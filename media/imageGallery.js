@@ -79,6 +79,8 @@
   };
   /** Image being copied, whose source was requested from the host. */
   let pendingImageSource = null;
+  /** Image to scroll to once the gallery is visible. */
+  let pendingRevealPath = '';
   let activeDuplicateGroupKey = '';
   let activeDuplicateFocusIndex = 0;
   let selectionAnchorIndex = -1;
@@ -1287,9 +1289,10 @@
   /**
    * Reveals one gallery item inside the virtualized window so it can be focused.
    * @param {number} galleryIndex Gallery item index.
+   * @param {ScrollBehavior} [behavior='smooth'] Scroll animation.
    * @returns {boolean} True when the virtual window was adjusted.
    */
-  function revealVirtualGalleryIndex(galleryIndex) {
+  function revealVirtualGalleryIndex(galleryIndex, behavior = 'smooth') {
     if (!virtualGalleryState.enabled || !(virtualGalleryState.grid instanceof HTMLElement)) {
       return false;
     }
@@ -1307,7 +1310,7 @@
     const targetScrollY = Math.max(0, gridTop + (targetRow * rowHeight) - Math.max(0, (viewportHeight - rowHeight) / 2));
 
     virtualGalleryState.rowHeight = rowHeight;
-    window.scrollTo({ top: targetScrollY, behavior: 'smooth' });
+    window.scrollTo({ top: targetScrollY, behavior });
     renderVirtualGalleryWindow(true);
     return true;
   }
@@ -1330,6 +1333,60 @@
       showToolbarClickHalo(focusedItem);
       focusedItem.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
     }
+  }
+
+  /**
+   * Selects the image displayed in Image Details.
+   *
+   * @param {string} filePath Image file path.
+   */
+  function selectDisplayedImage(filePath) {
+    const index = galleryImages.findIndex((image) => image.filePath === filePath);
+    if (index === -1) {
+      return;
+    }
+
+    if (selectedIndexes.length !== 1 || selectedIndexes[0] !== index) {
+      selectedIndexes = [index];
+      selectionAnchorIndex = index;
+      localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+      syncSelectionClasses();
+    }
+
+    pendingRevealPath = filePath;
+    if (document.visibilityState === 'visible') {
+      scheduleDisplayedImageReveal();
+    }
+  }
+
+  /**
+   * Scrolls to the image displayed in Image Details, unless its tile is already visible.
+   */
+  function scheduleDisplayedImageReveal() {
+    // A pending gallery refresh runs first, as it was scheduled before.
+    window.requestAnimationFrame(() => {
+      const index = galleryImages.findIndex((image) => image.filePath === pendingRevealPath);
+      pendingRevealPath = '';
+      if (index === -1) {
+        return;
+      }
+
+      const findItem = () => document.querySelector(`.gallery-item[data-index="${String(index)}"]`);
+      if (!findItem()) {
+        revealVirtualGalleryIndex(index, 'instant');
+      }
+      const item = findItem();
+      if (!item) {
+        return;
+      }
+
+      const { top, bottom } = item.getBoundingClientRect();
+      const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+      if (top < headerBottom || bottom > window.innerHeight) {
+        item.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+      localStorage.setItem(scrollKey, String(window.scrollY));
+    });
   }
 
   /**
@@ -2249,6 +2306,9 @@
         }
         initializeLazyGalleryImages();
         scheduleNearbyRowPreload();
+        if (pendingRevealPath) {
+          scheduleDisplayedImageReveal();
+        }
         if (window.vscodeApi && typeof window.vscodeApi.postMessage === 'function') {
           // The host only answers when this copy of the images is outdated.
           window.vscodeApi.postMessage({ type: 'request-gallery-data', revision: galleryRevision });
@@ -2286,6 +2346,9 @@
           updateSelectionToolbar();
         }
       }
+    }
+    if (msg.type === 'select-image') {
+      selectDisplayedImage(msg.filePath);
     }
     if (msg.type === 'image-source' && msg.filePath === pendingImageSource?.filePath) {
       pendingImageSource.resolve(msg.source);

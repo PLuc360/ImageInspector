@@ -161,6 +161,16 @@ export class ImageFolderGalleryPanel {
   }
 
   /**
+   * Selects an image in the gallery of its folder, when this gallery is open.
+   *
+   * @param filePath Absolute image file path.
+   */
+  static selectImage(filePath: string): void {
+    const gallery = ImageFolderGalleryPanel.activePanels.get(path.dirname(filePath));
+    void gallery?.panel.webview.postMessage({ type: 'select-image', filePath });
+  }
+
+  /**
    * Deletes an image displayed outside the gallery, and removes it from the gallery of its folder.
    *
    * @param filePath Absolute image file path.

@@ -156,6 +156,28 @@ test('the picked color bubble shows for every pick', options, async () => {
   assert.deepEqual(visibility, [true, false, true, false]);
 });
 
+test('the picked color uses the chosen format', options, async () => {
+  extension.settings.pipetteColorFormat = 'rgb';
+  const { html } = (await extension.openImage(imagePath)).webview;
+  extension.settings.pipetteColorFormat = undefined;
+  const result = runInPage(html, () => {
+    const select = document.getElementById('pipette-color-format');
+    const initial = formatPickedColor(255, 128, 64);
+    const colors = [[255, 128, 64], [0, 0, 255], [10, 200, 100], [255, 0, 1], [128, 128, 128], [255, 255, 255]];
+    select.value = 'hsl';
+    select.dispatchEvent(new Event('change'));
+    const hsl = colors.map((color) => formatPickedColor(...color));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'update-settings', settings: { pipetteColorFormat: 'hex' } } }));
+    return { initial, hsl, hex: formatPickedColor(255, 128, 64), sent: sentMessages };
+  });
+  assert.deepEqual(result, {
+    initial: 'rgb(255, 128, 64)',
+    hsl: ['hsl(20, 100%, 63%)', 'hsl(240, 100%, 50%)', 'hsl(148, 90%, 41%)', 'hsl(0, 100%, 50%)', 'hsl(0, 0%, 50%)', 'hsl(0, 0%, 100%)'],
+    hex: '#ff8040',
+    sent: [{ type: 'set-pipette-color-format', format: 'hsl' }]
+  });
+});
+
 test('unsaved rotations and crops only change the preview', options, async () => {
   extension.settings.saveEditsToOriginalFile = false;
   const sizes = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
@@ -309,6 +331,31 @@ test('the gallery menu targets the whole selection', options, () => {
   assert.deepEqual(result, {
     single: 5, multiple: ['Copy 2 paths', 'Delete 2 images'], names: ['c.png'], deleted: ['/g/a.png', '/g/b.png']
   });
+});
+
+test('the image displayed in Image Details is selected and revealed', options, () => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, image }) => {
+    const images = Array.from({ length: 3000 }, (_, index) => image(`${String(index).padStart(4, '0')}.png`, 50));
+    post({ type: 'gallery-data', images, revision: 0 });
+    await sleep(300);
+    const read = () => {
+      const selected = [...document.querySelectorAll('.gallery-item.is-selected')];
+      const rect = selected[0]?.getBoundingClientRect();
+      return [selected.map((item) => item.dataset.name).join(), rect?.top >= 0 && rect?.bottom <= window.innerHeight, window.scrollY > 0];
+    };
+    document.querySelector('[data-name="0000.png"]').click();
+    const states = [read()];
+    for (const name of ['0001.png', '2500.png', 'missing.png']) {
+      post({ type: 'select-image', filePath: `/g/${name}` });
+      await sleep(300);
+      states.push(read());
+    }
+    return { states, tiles: document.querySelectorAll('.gallery-item').length };
+  });
+  assert.deepEqual(result.states, [
+    ['0000.png', true, false], ['0001.png', true, false], ['2500.png', true, true], ['2500.png', true, true]
+  ]);
+  assert.ok(result.tiles < 500);
 });
 
 test('structured searches follow metadata updates', options, () => {

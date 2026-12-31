@@ -3,6 +3,7 @@
  */
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { ExifSummary } from '../exif';
 
 /** Image Details scripts, in loading order: they share their top-level declarations. */
 const IMAGE_DETAILS_SCRIPTS = [
@@ -63,6 +64,7 @@ export interface ImageDetailsViewModel {
   channels: number;
   hasAlpha: boolean;
   density?: number;
+  exif?: ExifSummary;
 }
 
 /**
@@ -108,6 +110,7 @@ export function buildCustomEditorWebview(
       hasNext?: boolean;
       positionLabel?: string;
     };
+    pipetteColorFormat?: string;
     pipetteLoupeDiameter?: number;
     pipetteLoupeVirtualResolution?: number;
     pipetteLoupeZoomAtMinImageZoom?: number;
@@ -121,6 +124,7 @@ export function buildCustomEditorWebview(
   const autoCropSensitivity = Math.min(64, Math.max(0, Math.round(options?.autoCropSensitivity ?? 12)));
   const canUndoPersistedEdit = options?.canUndoPersistedEdit ?? false;
   const canRedoPersistedEdit = options?.canRedoPersistedEdit ?? false;
+  const pipetteColorFormat = options?.pipetteColorFormat ?? 'hex';
   const loupeDiameter = options?.pipetteLoupeDiameter ?? 96;
   const loupeVirtualResolution = options?.pipetteLoupeVirtualResolution ?? 25;
   const loupeZoomAtMinImageZoom = options?.pipetteLoupeZoomAtMinImageZoom ?? 6;
@@ -150,6 +154,18 @@ export function buildCustomEditorWebview(
      ['Alpha channel', details.hasAlpha ? 'Yes' : 'No'],
      ['DPI', details.density ? String(details.density) : 'N/A']
   ];
+  const { exif } = details;
+  const exifRows: Array<[string, string | undefined]> = [
+    ['Taken', exif?.dateTaken],
+    ['Camera', exif?.camera],
+    ['Lens', exif?.lens],
+    ['Exposure', exif?.exposure]
+  ];
+  for (const [label, value] of exifRows) {
+    if (value) {
+      rows.push([label, value]);
+    }
+  }
 
   const tableRows = rows
     .map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`)
@@ -430,7 +446,7 @@ export function buildCustomEditorWebview(
           ${hasIcoGallery ? `<span id="selected-ico-size" class="badge">Selected size: ${escapeHtml(initialIcoVariantLabel)}</span>` : ''}
         </div>
         <div class="overview-map" aria-label="Image overview">
-          <img id="overview-map-image" src="${escapeHtml(imageSource)}" alt="Image overview thumbnail" />
+          <img id="overview-map-image" alt="Image overview thumbnail" />
           <div id="overview-map-viewport" class="overview-map-viewport" aria-hidden="true"></div>
         </div>
         <div id="pipette-hover-info" class="pipette-hover-info is-hidden" aria-live="polite">
@@ -443,6 +459,12 @@ export function buildCustomEditorWebview(
             <span id="pipette-hover-color">—</span>
             <span id="pipette-hover-swatch" class="pipette-hover-swatch" aria-hidden="true"></span>
           </div>
+          <label class="pipette-hover-row">
+            <span class="pipette-hover-label">Format</span>
+            <select id="pipette-color-format" class="pipette-color-format" title="Format of the copied color">
+              ${['hex', 'rgb', 'hsl'].map((format) => `<option value="${format}"${format === pipetteColorFormat ? ' selected' : ''}>${format.toUpperCase()}</option>`).join('')}
+            </select>
+          </label>
         </div>
         <table class="info-table">${tableRows}</table>
       </aside>

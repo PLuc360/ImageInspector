@@ -20,7 +20,7 @@ import {
   SUPPORTED_IMAGE_FILTER_EXTENSIONS
 } from './imageFiles';
 import { getWebviewImageSource } from './imageSources';
-import { clampInteger, getImageInspectorSettings } from './settings';
+import { clampInteger, getImageInspectorSettings, isPipetteColorFormat } from './settings';
 import { getSharp } from './sharpLoader';
 import { mirrorSvgFile, rotateSvgFile } from './svgEditing';
 import { buildCustomEditorWebview, buildErrorWebview } from './webview';
@@ -160,13 +160,22 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             return;
           }
 
-          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number; filePath?: unknown; error?: unknown };
+          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number; format?: unknown; filePath?: unknown; error?: unknown };
           const currentImageUri = this.openPanels.get(webviewPanel) ?? document.uri;
           if (webviewMessage.type === 'set-auto-crop-sensitivity') {
             if (typeof webviewMessage.value === 'number' && Number.isFinite(webviewMessage.value)) {
               void vscode.workspace
                 .getConfiguration('imageInspector')
                 .update('autoCropSensitivity', clampInteger(webviewMessage.value, 0, 64), vscode.ConfigurationTarget.Global);
+            }
+            return;
+          }
+
+          if (webviewMessage.type === 'set-pipette-color-format') {
+            if (isPipetteColorFormat(webviewMessage.format)) {
+              void vscode.workspace
+                .getConfiguration('imageInspector')
+                .update('pipetteColorFormat', webviewMessage.format, vscode.ConfigurationTarget.Global);
             }
             return;
           }
@@ -220,7 +229,9 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             return;
           }
 
-          if (webviewMessage.type === 'delete-image') {
+          if (webviewMessage.type === 'image-displayed') {
+            void this.preloadNeighborImages(webviewPanel, currentImageUri);
+          } else if (webviewMessage.type === 'delete-image') {
             this.enqueueFileEdit(currentImageUri, () => this.deleteDisplayedImage(webviewPanel, currentImageUri));
           } else if (webviewMessage.type === 'rename-image') {
             void this.renameImage(currentImageUri.fsPath);
@@ -353,6 +364,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             ? `${String(navigationPosition + 1)} / ${String(galleryNavigationState.orderedFilePaths.length)}`
             : ''
         },
+        pipetteColorFormat: settings.pipetteColorFormat,
         pipetteLoupeDiameter: settings.pipetteLoupeDiameter,
         pipetteLoupeVirtualResolution: settings.pipetteLoupeVirtualResolution,
         pipetteLoupeZoomAtMinImageZoom: settings.pipetteLoupeZoomAtMinImageZoom,
@@ -439,7 +451,36 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     this.setGalleryNavigationForPanel(panel, orderedFilePaths, position);
     this.openPanels.set(panel, imageUri);
     panel.title = path.basename(imageUri.fsPath);
+    ImageFolderGalleryPanel.selectImage(imageUri.fsPath);
     await this.renderPanelContent(panel, imageUri);
+  }
+
+  /**
+   * Reads the metadata of the next and previous images, and converts them if needed, once the displayed one is loaded.
+   *
+   * @param panel Target webview panel.
+   * @param imageUri Displayed image.
+   */
+  private async preloadNeighborImages(panel: vscode.WebviewPanel, imageUri: vscode.Uri): Promise<void> {
+    const orderedFilePaths = this.galleryNavigationByPanel.get(panel)?.orderedFilePaths ?? [];
+    const position = orderedFilePaths.indexOf(imageUri.fsPath);
+    if (position === -1) {
+      return;
+    }
+
+    for (const filePath of [orderedFilePaths[position + 1], orderedFilePaths[position - 1]]) {
+      if (!filePath || this.openPanels.get(panel) !== imageUri) {
+        continue;
+      }
+
+      try {
+        const fileVersionInfo = await getFileVersionInfo(filePath);
+        await getImageDetails(filePath, fileVersionInfo);
+        await getWebviewImageSource(panel.webview, filePath, fileVersionInfo);
+      } catch {
+        // Errors are displayed when the user reaches this image.
+      }
+    }
   }
 
   /**
@@ -456,6 +497,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   ): Promise<void> {
     const imageUri = vscode.Uri.file(orderedFilePaths[position]);
     this.pendingGalleryNavigationByUri.set(imageUri.toString(), { orderedFilePaths, currentPosition: position });
+    ImageFolderGalleryPanel.selectImage(imageUri.fsPath);
     await vscode.commands.executeCommand(
       'vscode.openWith',
       imageUri,

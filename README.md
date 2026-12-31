@@ -101,7 +101,7 @@ Active when the Image Inspector custom editor is focused:
 Webview shortcuts:
 
 - F: return to fit mode
-- Left/Right arrows: previous/next image of the gallery
+- Left/Right arrows: previous/next image of the gallery, also selected in the gallery
 - Delete (Cmd + Backspace on macOS), or the trash button in the toolbar: move the displayed image to the trash and show the next one
 
 ## Detailed features
@@ -137,12 +137,14 @@ With several images selected, the gallery menu copies their paths or deletes the
 - Draggable metadata panel
 - Local persistence for panel visibility and position
 - Overview minimap of visible image area
+- EXIF shooting information when available (date, camera, lens, exposure)
 
 ### Color picker
 
 - Reads pixel color under cursor
 - Magnified loupe around pointer
 - Live display of coordinates (x, y) and picked color
+- Color copied as HEX, RGB or HSL, chosen in the info panel or in the settings
 
 ### Before/after comparison
 
@@ -176,6 +178,9 @@ Available user settings:
   - Type: boolean
   - Default: true
   - When enabled, rotate/mirror actions overwrite the original file on disk
+- imageInspector.pipetteColorFormat
+  - Values: hex, rgb, hsl
+  - Default: hex
 - imageInspector.pipetteLoupeDiameter
   - Default: 96
   - Min/Max: 48 / 256
@@ -195,8 +200,8 @@ Available user settings:
   - Image Details editor, saved edits and navigation (history in src/editHistory.ts, file writes in src/fileWriting.ts)
 - src/folderGalleryPanel.ts
   - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate detection in src/duplicateScan.ts, change detection in src/folderWatcher.ts)
-- src/imageDetails.ts, src/imageSources.ts
-  - Metadata extraction via sharp, previews and thumbnails
+- src/imageDetails.ts, src/exif.ts, src/imageSources.ts
+  - Metadata extraction via sharp, EXIF reading, previews and thumbnails
 - src/imageEditing.ts
   - Raster edits (rotate, mirror, crop) preserving quality and metadata
 - src/imageFileActions.ts, media/contextMenu.js
@@ -253,11 +258,27 @@ Publish a version to the Visual Studio Marketplace:
 npx @vscode/vsce login pierre-luc-guegan
 ```
 
-3. Build and publish the packages of all platforms under the same version, replacing `x.y.z`:
+3. Build and publish the packages of all platforms under the same version. Only set `version` on the first line, to the version of `package.json`:
+
+```powershell
+# PowerShell
+$version = "x.y.z"
+npm run package -- all
+npx @vscode/vsce publish --skip-duplicate --packagePath (Get-Item "image-inspector-*-$version.vsix").Name
+```
+
+```bat
+:: Windows batch (cmd)
+set "version=x.y.z"
+call npm run package -- all
+call npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-%version%.vsix image-inspector-win32-arm64-%version%.vsix image-inspector-darwin-x64-%version%.vsix image-inspector-darwin-arm64-%version%.vsix image-inspector-linux-x64-%version%.vsix image-inspector-linux-arm64-%version%.vsix
+```
 
 ```sh
+# bash / zsh
+version="x.y.z"
 npm run package -- all
-npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-x.y.z.vsix image-inspector-win32-arm64-x.y.z.vsix image-inspector-darwin-x64-x.y.z.vsix image-inspector-darwin-arm64-x.y.z.vsix image-inspector-linux-x64-x.y.z.vsix image-inspector-linux-arm64-x.y.z.vsix
+npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-*-"$version".vsix
 ```
 
 VS Code installs the package matching each user's platform. `--skip-duplicate` skips the packages already online, so the command can be run again after an interruption. A published package cannot be replaced: fixing it requires a new version. Always use `--packagePath`, because `vsce publish` alone has the same problem as `vsce package`.
@@ -375,7 +396,7 @@ Actifs quand le custom editor Image Inspector est focus:
 Raccourcis dans le webview:
 
 - F: retour en mode Fit
-- Flèches gauche/droite: image précédente/suivante de la galerie
+- Flèches gauche/droite: image précédente/suivante de la galerie, aussi sélectionnée dans la galerie
 - Suppr (Cmd + Retour arrière sur macOS), ou le bouton corbeille de la toolbar: mettre l'image affichée à la corbeille et passer à la suivante
 
 ## Fonctionnalités détaillées
@@ -411,12 +432,14 @@ Avec plusieurs images sélectionnées, le menu de la galerie copie leurs chemins
 - Panneau draggable affichant les métadonnées
 - Mémorisation locale de la visibilité et de la position du panneau
 - Aperçu mini-carte de la zone visible (overview map)
+- Informations de prise de vue EXIF si disponibles (date, appareil, objectif, exposition)
 
 ### Pipette
 
 - Lecture couleur pixel sous le curseur
 - Loupe zoomée autour du curseur
 - Affichage en direct de la position (x, y) et de la valeur couleur
+- Couleur copiée en HEX, RGB ou HSL, au choix dans le panneau d'information ou les paramètres
 
 ### Comparaison avant/après
 
@@ -450,6 +473,9 @@ Paramètres utilisateur disponibles:
   - Type: booléen
   - Défaut: true
   - Quand activé, les actions rotation/miroir écrasent le fichier original sur disque
+- imageInspector.pipetteColorFormat
+  - Valeurs: hex, rgb, hsl
+  - Défaut: hex
 - imageInspector.pipetteLoupeDiameter
   - Défaut: 96
   - Min/Max: 48 / 256
@@ -469,8 +495,8 @@ Paramètres utilisateur disponibles:
   - Éditeur Image Details, éditions enregistrées et navigation (historique dans src/editHistory.ts, écriture des fichiers dans src/fileWriting.ts)
 - src/folderGalleryPanel.ts
   - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, détection des doublons dans src/duplicateScan.ts, détection des changements dans src/folderWatcher.ts)
-- src/imageDetails.ts, src/imageSources.ts
-  - Lecture des métadonnées via sharp, aperçus et miniatures
+- src/imageDetails.ts, src/exif.ts, src/imageSources.ts
+  - Lecture des métadonnées via sharp, lecture EXIF, aperçus et miniatures
 - src/imageEditing.ts
   - Éditions raster (rotation, miroir, recadrage) préservant qualité et métadonnées
 - src/imageFileActions.ts, media/contextMenu.js
@@ -527,11 +553,27 @@ Publier une version sur le Visual Studio Marketplace:
 npx @vscode/vsce login pierre-luc-guegan
 ```
 
-3. Générer et publier les packages de toutes les plateformes sous la même version, en remplaçant `x.y.z`:
+3. Générer et publier les packages de toutes les plateformes sous la même version. Renseigner seulement `version` sur la première ligne, avec la version de `package.json`:
+
+```powershell
+# PowerShell
+$version = "1.22.0"
+npm run package -- all
+npx @vscode/vsce publish --skip-duplicate --packagePath (Get-Item "image-inspector-*-$version.vsix").Name
+```
+
+```bat
+:: Windows batch (cmd)
+set "version=x.y.z"
+call npm run package -- all
+call npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-%version%.vsix image-inspector-win32-arm64-%version%.vsix image-inspector-darwin-x64-%version%.vsix image-inspector-darwin-arm64-%version%.vsix image-inspector-linux-x64-%version%.vsix image-inspector-linux-arm64-%version%.vsix
+```
 
 ```sh
+# bash / zsh
+version="x.y.z"
 npm run package -- all
-npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-x.y.z.vsix image-inspector-win32-arm64-x.y.z.vsix image-inspector-darwin-x64-x.y.z.vsix image-inspector-darwin-arm64-x.y.z.vsix image-inspector-linux-x64-x.y.z.vsix image-inspector-linux-arm64-x.y.z.vsix
+npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-*-"$version".vsix
 ```
 
 VS Code installe le package correspondant à la plateforme de chaque utilisateur. `--skip-duplicate` ignore les packages déjà en ligne: la commande peut donc être relancée après une interruption. Un package publié ne peut pas être remplacé: le corriger demande une nouvelle version. Toujours utiliser `--packagePath`, car `vsce publish` seul pose le même problème que `vsce package`.
