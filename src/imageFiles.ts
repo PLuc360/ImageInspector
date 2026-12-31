@@ -68,15 +68,27 @@ export async function getFileVersionInfo(filePath: string): Promise<FileVersionI
  * Scans a folder for supported image files (non-recursive).
  *
  * @param folderPath Absolute path to the folder.
- * @returns Sorted list of absolute image file paths found directly in the folder.
+ * @returns Unsorted list of absolute image file paths found directly in the folder.
  */
 export async function scanFolderImages(folderPath: string): Promise<string[]> {
   const entries = await fs.readdir(folderPath, { withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile() && isSupportedImage(entry.name))
-    .map((entry) => path.join(folderPath, entry.name))
-    .sort((left, right) => compareFileNames(path.basename(left), path.basename(right)));
+    .map((entry) => path.join(folderPath, entry.name));
 }
+
+/**
+ * Sorts file paths by name, using the natural order of the gallery.
+ *
+ * @param filePaths File paths, sorted in place.
+ * @returns The same array.
+ */
+export function sortByFileName(filePaths: string[]): string[] {
+  return filePaths.sort((left, right) => compareFileNames(path.basename(left), path.basename(right)));
+}
+
+/** Sorting with a shared collator is much faster than `localeCompare` on large folders. */
+const fileNameCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /**
  * Compares two file names using the natural order of the gallery.
@@ -86,7 +98,7 @@ export async function scanFolderImages(folderPath: string): Promise<string[]> {
  * @returns Negative, zero or positive sort result.
  */
 export function compareFileNames(left: string, right: string): number {
-  return left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true });
+  return fileNameCollator.compare(left, right);
 }
 
 /**

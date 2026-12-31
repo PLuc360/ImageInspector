@@ -626,11 +626,8 @@ export function buildFolderGalleryWebview(
       </div>
     </header>`;
 
-  // The initial HTML leaves the grid empty; the webview script loads thumbnails progressively.
-  const galleryMainMarkup = imageFiles.length > 0
-    ? '<div class="gallery-grid"></div>'
-    : '<div class="gallery-empty"><div class="gallery-empty-icon" aria-hidden="true"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg></div><p class="gallery-empty-title">No images found</p><p class="gallery-empty-subtitle">This folder does not contain any supported image.</p></div>';
-  const contentBody = `${headerMarkup}${galleryMainMarkup}`;
+  // The webview script fills the grid, or displays the empty state in it.
+  const contentBody = `${headerMarkup}<div class="gallery-grid"></div>`;
 
   // Generate a secure nonce for inline scripts.
   const nonce = createWebviewNonce();

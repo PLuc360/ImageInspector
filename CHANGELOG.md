@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [1.21.0] - 2026-12-31
 ### Added
+- Folder galleries now update automatically when images are added, modified, renamed or removed in the folder.
+- Image Details now refreshes automatically when the displayed image is modified by another program.
 - Added an automated test suite, run with `npm test`.
 - Added `npm run package` to build VSIX packages for Windows, macOS and Linux (x64 and arm64).
 
@@ -21,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Returning to a gallery tab no longer reloads all its thumbnails when nothing changed.
 - The undo history of saved edits is now limited to 256 MB in total, dropping the oldest edits first.
 - The gallery disk cache no longer keeps entries for images that were removed from their folder.
+- The gallery disk cache is now updated incrementally instead of being rewritten on each change. Existing caches are converted automatically.
 
 ### Fixed
 - Fixed `Backspace`/`Delete` deleting the selected gallery images while typing in the search field or working in another part of VS Code.
@@ -33,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed gallery searches such as `width>1000` not being updated while image metadata loads.
 - Fixed unreadable images staying on `Loading...` and keeping the gallery progress bar active.
 - Fixed previous/next navigation order being wrong after deleting images from the gallery.
+- Fixed the gallery menu closing and the search field losing focus when the gallery content is refreshed.
 - Fixed the file order inside duplicate groups changing from one scan to another.
 
 ### Security

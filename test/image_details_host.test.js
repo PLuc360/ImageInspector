@@ -86,6 +86,36 @@ test('images are loaded from their webview URI, refreshed after each edit', asyn
   assert.notEqual(readSource(), source);
 });
 
+test('an image modified by another program is refreshed once', async () => {
+  const filePath = inWork('external.png');
+  const write = (width) => sharp({ create: { width, height: 9, channels: 3, background: 'red' } }).png().toFile(filePath);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 600));
+  await write(11);
+  const panel = await extension.openImage(filePath);
+
+  // File versions rely on the modification time, stored in milliseconds here.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await write(12);
+  extension.reportFileChange(filePath);
+  await waitFor(() => /12 × 9/.test(panel.webview.html));
+
+  // Unchanged, unfinished and removed files keep the displayed page.
+  const { html } = panel.webview;
+  extension.reportFileChange(filePath);
+  await settle();
+  fs.writeFileSync(filePath, 'partial');
+  extension.reportFileChange(filePath);
+  await settle();
+  fs.unlinkSync(filePath);
+  extension.reportFileChange(filePath);
+  await settle();
+  assert.equal(panel.webview.html, html);
+
+  const watcherCount = extension.fileWatchers.size;
+  panel.close();
+  assert.equal(extension.fileWatchers.size, watcherCount - 1);
+});
+
 test('rapid edits on one file are applied in order', async () => {
   const filePath = inWork('queue.png');
   await sharp({ create: { width: 50, height: 40, channels: 3, background: 'blue' } }).png().toFile(filePath);

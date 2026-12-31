@@ -221,6 +221,40 @@ test('deleting sends paths and updates the navigation order', options, () => {
   assert.deepEqual(result, [['/g/b.png'], [0, 1]]);
 });
 
+test('images added in the folder keep the selection and the search focus', options, () => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, names, image, press }) => {
+    post({ type: 'gallery-data', images: [image('b.png', 50), image('c.png', 50)], revision: 1 });
+    await sleep(200);
+    document.querySelector('[data-name="c.png"]').click();
+    document.getElementById('gallery-search-input').focus();
+    post({ type: 'update-image-list', removedPaths: ['/g/b.png'], added: [{ index: 0, image: image('a.jpg', 50) }], revision: 2 });
+    await sleep(200);
+    const focusedId = document.activeElement.id;
+    document.activeElement.blur();
+    press(document.body, 'Delete');
+    await sleep(200);
+    const { filePaths, revision } = sentMessages.find((message) => message.type === 'remove-image');
+    return { names: names(), focusedId, filePaths, revision };
+  });
+  assert.deepEqual(result, {
+    names: ['a.jpg'], focusedId: 'gallery-search-input', filePaths: ['/g/c.png'], revision: 2
+  });
+});
+
+test('an empty gallery displays the first added image', options, async () => {
+  const emptyDirectory = path.join(workDirectory, 'empty');
+  fs.mkdirSync(emptyDirectory);
+  const result = runInPage((await extension.openGallery(emptyDirectory)).webview.html, async ({ sleep, post, names, image }) => {
+    post({ type: 'gallery-data', images: [], revision: 0 });
+    await sleep(200);
+    const emptyTitle = document.querySelector('.gallery-empty-title').textContent;
+    post({ type: 'gallery-data', images: [image('a.png', 50)], revision: 1 });
+    await sleep(200);
+    return { emptyTitle, names: names(), isEmpty: document.querySelector('.gallery-empty') !== null };
+  });
+  assert.deepEqual(result, { emptyTitle: 'No images found', names: ['a.png'], isEmpty: false });
+});
+
 test('the gallery reports the last revision it fully received', options, () => {
   const revisions = runInPage(galleryHtml, async ({ sleep, post, image }) => {
     const requests = [];
@@ -235,9 +269,12 @@ test('the gallery reports the last revision it fully received', options, () => {
     await requestOnReturn();
     post({ type: 'update-image-meta', index: 0, meta: image('a.png', 60), revision: 7 });
     await requestOnReturn();
+    post({ type: 'update-image-list', removedPaths: ['/g/a.png'], added: [], revision: 8 });
+    await sleep(100);
+    requests.push(sentMessages.at(-1).revision, document.querySelectorAll('.gallery-item').length);
     return requests;
   });
-  assert.deepEqual(revisions, [4, 5, 5]);
+  assert.deepEqual(revisions, [4, 5, 5, 5, 1]);
 });
 
 test('images hidden by a filter are deselected', options, () => {

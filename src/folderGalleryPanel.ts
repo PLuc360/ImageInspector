@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { getGalleryMetadataLoadConcurrency, processWithConcurrencyLimit } from './concurrency';
 import { type DuplicateGroupMessage, findDuplicateGroups } from './duplicateScan';
+import { watchFolderImages } from './folderWatcher';
 import {
   type GalleryImageMeta,
   getPersistedGalleryImageMeta,
@@ -14,14 +15,26 @@ import {
   resolveGalleryImageMeta
 } from './galleryCache';
 import type { CompareViewMode, ImageDetailsCustomEditorProvider } from './imageDetailsEditor';
-import { compareFileNames, getFileVersionInfo, getImageLoadErrorMessage, scanFolderImages } from './imageFiles';
+import {
+  compareFileNames,
+  type FileVersionInfo,
+  getFileVersionInfo,
+  getImageLoadErrorMessage,
+  scanFolderImages,
+  sortByFileName
+} from './imageFiles';
 import { getImageInspectorSettings, type ImageInspectorSettings } from './settings';
+import { getSharp } from './sharpLoader';
 import {
   buildDuplicateResultsWebview,
   buildErrorWebview,
   buildFolderGalleryLoadingWebview,
   buildFolderGalleryWebview
 } from './webview';
+
+const NEW_IMAGES_BATCH_SIZE = 48;
+/** Kept short: an image added while still being written is reloaded by its next change. */
+const FOLDER_CHANGE_DELAY_MS = 50;
 
 /**
  * Manages WebviewPanel instances for folder image galleries.
@@ -39,6 +52,12 @@ export class ImageFolderGalleryPanel {
   private isDisposed = false;
   /** Incremented when `imageFiles` changes, so the webview can tell whether its copy is current. */
   private imagesRevision = 0;
+  /** Paths being deleted from the gallery, whose files may still exist. */
+  private readonly pendingDeletions = new Set<string>();
+  /** Initial load followed by folder synchronizations, run one at a time. */
+  private folderTask: Promise<void> = Promise.resolve();
+  /** Reported images waiting for the next folder synchronization. */
+  private reportedPaths = new Set<string>();
   private refreshGeneration = 0;
   private duplicateScanGeneration = 0;
   private duplicateScanRunning = false;
@@ -81,7 +100,13 @@ export class ImageFolderGalleryPanel {
     ImageFolderGalleryPanel.activePanels.set(folderPath, instance);
 
     try {
-      await instance.initializeGalleryContent();
+      instance.panelDisposables.push(watchFolderImages(
+        folderPath,
+        FOLDER_CHANGE_DELAY_MS,
+        (filePaths) => instance.scheduleFolderSync(filePaths)
+      ));
+      instance.folderTask = instance.initializeGalleryContent();
+      await instance.folderTask;
     } catch (error) {
       if (!instance.isDisposed) {
         instance.panel.title = `Gallery: ${path.basename(folderPath)}`;
@@ -126,45 +151,47 @@ export class ImageFolderGalleryPanel {
    * @param changedFilePath Absolute path to the image file that was modified.
    */
   static async notifyImageFileChanged(changedFilePath: string): Promise<void> {
-    const parentFolder = path.dirname(changedFilePath);
-    const galleryPanel = ImageFolderGalleryPanel.activePanels.get(parentFolder);
-    if (!galleryPanel || galleryPanel.isDisposed) {
-      return;
-    }
-
-    try {
-      const fileVersionInfo = await getFileVersionInfo(changedFilePath);
-      const updatedMeta = await resolveGalleryImageMeta(parentFolder, changedFilePath, fileVersionInfo);
-
-      const currentIndex = galleryPanel.imageFiles.findIndex((img) => img.filePath === changedFilePath);
-      if (currentIndex === -1) {
-        return;
-      }
-
-      updatedMeta.sortMtimeMs = galleryPanel.imageFiles[currentIndex]?.sortMtimeMs
-        ?? galleryPanel.imageFiles[currentIndex]?.mtimeMs
-        ?? fileVersionInfo.mtimeMs;
-
-      await galleryPanel.updateImage(currentIndex, updatedMeta);
-    } catch {
-      // Silently ignore errors while notifying the gallery.
-    }
+    await ImageFolderGalleryPanel.activePanels.get(path.dirname(changedFilePath))?.refreshImage(changedFilePath);
   }
 
   /**
-   * Loads the folder images and progressively enriches the gallery metadata.
+   * Reloads the metadata and thumbnail of one image, keeping its position when sorted by date.
+   *
+   * @param filePath Absolute image file path.
    */
-  private async initializeGalleryContent(): Promise<void> {
-    const folderPath = this.folderUri.fsPath;
-    const imagePaths = await scanFolderImages(folderPath);
-
+  private async refreshImage(filePath: string): Promise<void> {
     if (this.isDisposed) {
       return;
     }
 
-    await prunePersistedGalleryImageMetas(folderPath, imagePaths);
-    const versionInfoByPath = await loadGalleryFileVersionInfos(imagePaths);
-    const initialImageFiles: GalleryImageMeta[] = [];
+    try {
+      const fileVersionInfo = await getFileVersionInfo(filePath);
+      const updatedMeta = await resolveGalleryImageMeta(this.folderUri.fsPath, filePath, fileVersionInfo);
+
+      const currentIndex = this.imageFiles.findIndex((image) => image.filePath === filePath);
+      if (currentIndex === -1 || this.isDisposed) {
+        return;
+      }
+
+      const { sortMtimeMs, mtimeMs } = this.imageFiles[currentIndex];
+      await this.updateImage(currentIndex, { ...updatedMeta, sortMtimeMs: sortMtimeMs ?? mtimeMs });
+    } catch {
+      // The file disappeared: the next folder synchronization removes it.
+    }
+  }
+
+  /**
+   * Builds gallery entries from the disk cache, with placeholders for images not loaded yet.
+   *
+   * @param imagePaths Absolute image file paths.
+   * @param versionInfoByPath Version of each existing file.
+   * @returns Gallery entries, and the paths of the placeholders.
+   */
+  private async createGalleryEntries(
+    imagePaths: readonly string[],
+    versionInfoByPath: ReadonlyMap<string, FileVersionInfo>
+  ): Promise<{ images: GalleryImageMeta[]; pendingImagePaths: string[] }> {
+    const images: GalleryImageMeta[] = [];
     const pendingImagePaths: string[] = [];
 
     for (const filePath of imagePaths) {
@@ -173,14 +200,14 @@ export class ImageFolderGalleryPanel {
         continue;
       }
 
-      const persistedMeta = await getPersistedGalleryImageMeta(folderPath, filePath, fileVersionInfo);
+      const persistedMeta = await getPersistedGalleryImageMeta(this.folderUri.fsPath, filePath, fileVersionInfo);
       if (persistedMeta) {
-        initialImageFiles.push(persistedMeta);
+        images.push(persistedMeta);
         continue;
       }
 
       pendingImagePaths.push(filePath);
-      initialImageFiles.push({
+      images.push({
         src: '',
         thumbUrl: '',
         filePath,
@@ -194,8 +221,136 @@ export class ImageFolderGalleryPanel {
       });
     }
 
-    this.imageFiles.length = 0;
-    this.imageFiles.push(...initialImageFiles);
+    return { images, pendingImagePaths };
+  }
+
+  /**
+   * Queues a synchronization with the folder content, unless one is already waiting to start.
+   *
+   * @param reportedPaths Images reported as added, modified or removed.
+   */
+  private scheduleFolderSync(reportedPaths: readonly string[]): void {
+    const isSyncQueued = this.reportedPaths.size > 0;
+    for (const filePath of reportedPaths) {
+      this.reportedPaths.add(filePath);
+    }
+    if (isSyncQueued) {
+      return;
+    }
+
+    this.folderTask = this.folderTask
+      .catch(() => {
+        // The initial load reports its own errors.
+      })
+      .then(() => {
+        const filePaths = Array.from(this.reportedPaths);
+        this.reportedPaths.clear();
+        return this.syncWithFolder(filePaths);
+      })
+      .catch(() => {
+        // The folder is unavailable: keep the current images until its next change.
+      });
+  }
+
+  /**
+   * Applies files added, modified or removed outside the extension to the gallery.
+   *
+   * New images are loaded before being displayed, in batches: placeholders would disable the
+   * virtualization of large galleries.
+   *
+   * @param reportedPaths Images reported as added, modified or removed.
+   */
+  private async syncWithFolder(reportedPaths: readonly string[]): Promise<void> {
+    const folderPath = this.folderUri.fsPath;
+    const imagePaths = await scanFolderImages(folderPath);
+    const existingPaths = new Set(imagePaths);
+    const imagesByPath = new Map(this.imageFiles.map((image) => [image.filePath, image]));
+    let removedPaths = this.imageFiles.map((image) => image.filePath).filter((filePath) => !existingPaths.has(filePath));
+
+    const newPaths = sortByFileName(imagePaths.filter((filePath) => !imagesByPath.has(filePath)));
+    for (let start = 0; start === 0 || start < newPaths.length; start += NEW_IMAGES_BATCH_SIZE) {
+      const addedImages: GalleryImageMeta[] = [];
+      await processWithConcurrencyLimit(
+        newPaths.slice(start, start + NEW_IMAGES_BATCH_SIZE),
+        getGalleryMetadataLoadConcurrency(),
+        async (filePath) => {
+          try {
+            addedImages.push(await resolveGalleryImageMeta(folderPath, filePath, await getFileVersionInfo(filePath)));
+          } catch {
+            // The file disappeared meanwhile.
+          }
+        }
+      );
+      if (this.isDisposed) {
+        return;
+      }
+
+      await this.updateImageList(removedPaths, addedImages);
+      removedPaths = [];
+    }
+
+    await processWithConcurrencyLimit(reportedPaths, getGalleryMetadataLoadConcurrency(), async (filePath) => {
+      const image = imagesByPath.get(filePath);
+      const version = image && existingPaths.has(filePath)
+        ? await getFileVersionInfo(filePath).catch(() => undefined)
+        : undefined;
+      // An unreadable image may only have been locked by the program writing it.
+      if (version && (
+        version.mtimeMs !== image?.mtimeMs || version.sizeBytes !== image.size || image.type === 'Unknown'
+      )) {
+        await this.refreshImage(filePath);
+      }
+    });
+  }
+
+  /**
+   * Removes and adds images, and sends only the differences to the webview.
+   *
+   * @param removedPaths Images to remove.
+   * @param newImages Images to add, unless they are being deleted from the gallery.
+   */
+  private async updateImageList(removedPaths: readonly string[], newImages: readonly GalleryImageMeta[]): Promise<void> {
+    const removed = new Set(removedPaths);
+    const remainingImages = this.imageFiles.filter((image) => !removed.has(image.filePath));
+    // Deletions requested from the gallery may have started or failed since the folder was read.
+    const currentPaths = new Set(remainingImages.map((image) => image.filePath));
+    const addedImages = new Set(newImages.filter(({ filePath }) => (
+      !currentPaths.has(filePath) && !this.pendingDeletions.has(filePath)
+    )));
+    if (addedImages.size === 0 && remainingImages.length === this.imageFiles.length) {
+      return;
+    }
+
+    this.imageFiles.splice(0, this.imageFiles.length, ...remainingImages, ...addedImages);
+    this.imageFiles.sort((left, right) => compareFileNames(left.name, right.name));
+    this.imagesRevision += 1;
+    void this.panel.webview.postMessage({
+      type: 'update-image-list',
+      removedPaths,
+      added: this.imageFiles.flatMap((image, index) => (addedImages.has(image) ? [{ index, image }] : [])),
+      revision: this.imagesRevision
+    });
+
+    for (const filePath of removedPaths) {
+      await removePersistedGalleryImageMeta(this.folderUri.fsPath, filePath);
+    }
+  }
+
+  /**
+   * Loads the folder images and progressively enriches the gallery metadata.
+   */
+  private async initializeGalleryContent(): Promise<void> {
+    const folderPath = this.folderUri.fsPath;
+    const imagePaths = sortByFileName(await scanFolderImages(folderPath));
+
+    if (this.isDisposed) {
+      return;
+    }
+
+    await prunePersistedGalleryImageMetas(folderPath, imagePaths);
+    const versionInfoByPath = await loadGalleryFileVersionInfos(imagePaths);
+    const { images, pendingImagePaths } = await this.createGalleryEntries(imagePaths, versionInfoByPath);
+    this.imageFiles.push(...images);
 
     const settings = getImageInspectorSettings();
     this.panel.title = `Gallery: ${path.basename(folderPath)}`;
@@ -208,12 +363,17 @@ export class ImageFolderGalleryPanel {
         themeAccentRgb: settings.themeAccentRgb,
         initialProgress: {
           active: pendingImagePaths.length > 0,
-          completed: initialImageFiles.length - pendingImagePaths.length,
-          total: initialImageFiles.length,
+          completed: images.length - pendingImagePaths.length,
+          total: images.length,
           label: 'Loading gallery metadata...'
         }
       }
     );
+
+    // Load the native module now, so the first image added later appears without delay.
+    void getSharp().catch(() => {
+      // Reported when an image is loaded.
+    });
 
     const initialRefreshGeneration = this.refreshGeneration;
     const initialTotal = this.imageFiles.length;
@@ -262,34 +422,23 @@ export class ImageFolderGalleryPanel {
     const metadataLoadConcurrency = getGalleryMetadataLoadConcurrency();
 
     void processWithConcurrencyLimit(pendingImagePaths, metadataLoadConcurrency, async (filePath) => {
-      try {
-        if (this.isDisposed || initialRefreshGeneration !== this.refreshGeneration) {
-          return;
-        }
+      await this.refreshImage(filePath);
+      initialCompleted += 1;
+      postInitialProgress(initialCompleted >= initialTotal);
+    });
+  }
 
-        const fileVersionInfo = versionInfoByPath.get(filePath);
-        if (!fileVersionInfo) {
-          return;
-        }
-
-        const updatedMeta = await resolveGalleryImageMeta(folderPath, filePath, fileVersionInfo);
-
-        if (this.isDisposed || initialRefreshGeneration !== this.refreshGeneration) {
-          return;
-        }
-
-        const currentIndex = this.imageFiles.findIndex((img) => img.filePath === filePath);
-        if (currentIndex === -1) {
-          return;
-        }
-
-        void this.updateImage(currentIndex, updatedMeta);
-      } catch {
-        // On error, keep placeholder metadata.
-      } finally {
-        initialCompleted += 1;
-        postInitialProgress(initialCompleted >= initialTotal);
-      }
+  /**
+   * Sends all images to the webview.
+   *
+   * @param resetSelection Whether the webview clears its selection.
+   */
+  private async postImages(resetSelection = false): Promise<void> {
+    await this.panel.webview.postMessage({
+      type: 'gallery-data',
+      images: this.imageFiles,
+      revision: this.imagesRevision,
+      resetSelection
     });
   }
 
@@ -344,8 +493,12 @@ export class ImageFolderGalleryPanel {
    * away as well. This keeps indexes aligned on both sides while files are being deleted.
    *
    * @param rawFilePaths File paths received from the webview.
+   * @param webviewRevision Revision of the images the webview displayed before the deletion.
    */
-  private async deleteGalleryImages(rawFilePaths: readonly unknown[]): Promise<void> {
+  private async deleteGalleryImages(rawFilePaths: readonly unknown[], webviewRevision: unknown): Promise<void> {
+    const isWebviewCurrent = webviewRevision === this.imagesRevision;
+    // The webview counts its own deletion the same way.
+    this.imagesRevision += 1;
     const requestedPaths = new Set(rawFilePaths);
     const imagesToDelete = this.imageFiles.filter((image) => requestedPaths.has(image.filePath));
     if (imagesToDelete.length === 0) {
@@ -354,7 +507,14 @@ export class ImageFolderGalleryPanel {
 
     const remainingImages = this.imageFiles.filter((image) => !requestedPaths.has(image.filePath));
     this.imageFiles.splice(0, this.imageFiles.length, ...remainingImages);
-    this.imagesRevision += 1;
+    if (!isWebviewCurrent) {
+      // A list sent meanwhile may have brought the deleted tiles back.
+      void this.postImages();
+    }
+
+    for (const image of imagesToDelete) {
+      this.pendingDeletions.add(image.filePath);
+    }
 
     let failedImages = await this.deleteImageFiles(imagesToDelete, true);
     if (failedImages.length > 0) {
@@ -376,6 +536,10 @@ export class ImageFolderGalleryPanel {
       }
     }
 
+    for (const image of imagesToDelete) {
+      this.pendingDeletions.delete(image.filePath);
+    }
+
     if (failedImages.length === 0 || this.isDisposed) {
       return;
     }
@@ -384,12 +548,7 @@ export class ImageFolderGalleryPanel {
     this.imageFiles.push(...failedImages);
     this.imageFiles.sort((left, right) => compareFileNames(left.name, right.name));
     this.imagesRevision += 1;
-    await this.panel.webview.postMessage({
-      type: 'gallery-data',
-      images: this.imageFiles,
-      revision: this.imagesRevision,
-      resetSelection: true
-    });
+    await this.postImages(true);
   }
 
   /**
@@ -692,11 +851,7 @@ export class ImageFolderGalleryPanel {
         // Handle explicit gallery data requests from the webview.
         if (message.type === 'request-gallery-data') {
           if (message.revision !== this.imagesRevision) {
-            void this.panel.webview.postMessage({
-              type: 'gallery-data',
-              images: this.imageFiles,
-              revision: this.imagesRevision
-            });
+            void this.postImages();
           }
           return;
         }
@@ -720,7 +875,7 @@ export class ImageFolderGalleryPanel {
         }
         // Handle image removal requests.
         if (message.type === 'remove-image' && Array.isArray(message.filePaths)) {
-          void this.deleteGalleryImages(message.filePaths);
+          void this.deleteGalleryImages(message.filePaths, message.revision);
           return;
         }
         // Handle comparison opening from the gallery toolbar.

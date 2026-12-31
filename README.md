@@ -14,7 +14,8 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Before/after comparison mode with an interactive split divider
 - Side-by-side comparison mode with visual difference detection overlays
 - Advanced ICO support with internal variant gallery when available
-- Automatic webview refresh when the source image file changes
+- Automatic refresh of Image Details when the source image file changes
+- Automatic refresh of folder galleries when images are added, modified, renamed or removed
 - User customization options (toolbar position, accent color, loupe settings)
 - Gallery view for browsing images in a folder
 
@@ -179,7 +180,7 @@ Available user settings:
 - src/imageDetailsEditor.ts
   - Image Details editor, saved edits and navigation (history in src/editHistory.ts, file writes in src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Folder gallery panel (disk cache in src/galleryCache.ts, duplicate detection in src/duplicateScan.ts)
+  - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate detection in src/duplicateScan.ts, change detection in src/folderWatcher.ts)
 - src/imageDetails.ts, src/imageSources.ts
   - Metadata extraction via sharp, previews and thumbnails
 - src/imageEditing.ts
@@ -227,6 +228,24 @@ Without a target, the package is built for the current platform. Each `image-ins
 
 Do not run `vsce package` directly: the package would contain the binaries of your machine without declaring its platform. VS Code does not block a local VSIX built for another platform, so check the target in the file name before installing.
 
+Publish a version to the Visual Studio Marketplace:
+
+1. Update the version in `package.json` and `CHANGELOG.md`, then run `npm test`.
+2. Sign in once, with an Azure DevOps Personal Access Token (organizations: "All accessible organizations", scope: "Marketplace (Manage)"):
+
+```sh
+npx @vscode/vsce login pierre-luc-guegan
+```
+
+3. Build and publish the packages of all platforms under the same version, replacing `x.y.z`:
+
+```sh
+npm run package -- all
+npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-x.y.z.vsix image-inspector-win32-arm64-x.y.z.vsix image-inspector-darwin-x64-x.y.z.vsix image-inspector-darwin-arm64-x.y.z.vsix image-inspector-linux-x64-x.y.z.vsix image-inspector-linux-arm64-x.y.z.vsix
+```
+
+VS Code installs the package matching each user's platform. `--skip-duplicate` skips the packages already online, so the command can be run again after an interruption. A published package cannot be replaced: fixing it requires a new version. Always use `--packagePath`, because `vsce publish` alone has the same problem as `vsce package`.
+
 `npm test` also requires Node.js 22+. Webview tests need Chrome, Edge or Chromium (or `CHROME_PATH`) and are skipped otherwise.
 
 
@@ -253,7 +272,8 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Mode comparaison avant/après avec séparateur interactif
 - Mode comparaison côte à côte avec détection visuelle des différences
 - Support ICO avancé: galerie des variantes internes quand disponibles
-- Rafraîchissement automatique du webview lors de la modification du fichier image
+- Rafraîchissement automatique d'Image Details lors de la modification du fichier image
+- Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
 - Paramètres de personnalisation (position toolbar, couleur d'accent, réglages de loupe)
 - Galerie de navigation pour les images d'un même dossier
 
@@ -418,7 +438,7 @@ Paramètres utilisateur disponibles:
 - src/imageDetailsEditor.ts
   - Éditeur Image Details, éditions enregistrées et navigation (historique dans src/editHistory.ts, écriture des fichiers dans src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts, détection des doublons dans src/duplicateScan.ts)
+  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, détection des doublons dans src/duplicateScan.ts, détection des changements dans src/folderWatcher.ts)
 - src/imageDetails.ts, src/imageSources.ts
   - Lecture des métadonnées via sharp, aperçus et miniatures
 - src/imageEditing.ts
@@ -465,6 +485,24 @@ npm run package -- all
 Sans cible, le package est généré pour la plateforme courante. Chaque `image-inspector-<cible>-<version>.vsix` est généré à la racine du projet et ne contient que les binaires sharp de sa cible. Cibles disponibles: `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`.
 
 Ne pas lancer `vsce package` directement: le package contiendrait les binaires de votre machine sans déclarer sa plateforme. VS Code ne bloque pas un VSIX local prévu pour une autre plateforme: vérifier la cible dans le nom du fichier avant de l'installer.
+
+Publier une version sur le Visual Studio Marketplace:
+
+1. Mettre à jour la version dans `package.json` et `CHANGELOG.md`, puis lancer `npm test`.
+2. Se connecter une première fois, avec un Personal Access Token Azure DevOps (organisations: « All accessible organizations », droit: « Marketplace (Manage) »):
+
+```sh
+npx @vscode/vsce login pierre-luc-guegan
+```
+
+3. Générer et publier les packages de toutes les plateformes sous la même version, en remplaçant `x.y.z`:
+
+```sh
+npm run package -- all
+npx @vscode/vsce publish --skip-duplicate --packagePath image-inspector-win32-x64-x.y.z.vsix image-inspector-win32-arm64-x.y.z.vsix image-inspector-darwin-x64-x.y.z.vsix image-inspector-darwin-arm64-x.y.z.vsix image-inspector-linux-x64-x.y.z.vsix image-inspector-linux-arm64-x.y.z.vsix
+```
+
+VS Code installe le package correspondant à la plateforme de chaque utilisateur. `--skip-duplicate` ignore les packages déjà en ligne: la commande peut donc être relancée après une interruption. Un package publié ne peut pas être remplacé: le corriger demande une nouvelle version. Toujours utiliser `--packagePath`, car `vsce publish` seul pose le même problème que `vsce package`.
 
 `npm test` nécessite aussi Node.js 22+. Les tests des webviews utilisent Chrome, Edge ou Chromium (ou `CHROME_PATH`) et sont ignorés sinon.
 

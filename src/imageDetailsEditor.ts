@@ -8,6 +8,7 @@ import { EditHistory, type HistoryKind } from './editHistory';
 import { invalidateFileCaches } from './fileCache';
 import { getNodeLikeErrorCode, writeEditedImageFile } from './fileWriting';
 import { ImageFolderGalleryPanel } from './folderGalleryPanel';
+import { watchFolderImages } from './folderWatcher';
 import { getIcoGalleryItems } from './icoFile';
 import { getImageDetails } from './imageDetails';
 import { type CropBounds, editRasterImage, type ImageEditOperation } from './imageEditing';
@@ -22,6 +23,9 @@ import { clampInteger, getImageInspectorSettings } from './settings';
 import { getSharp } from './sharpLoader';
 import { mirrorSvgFile, rotateSvgFile } from './svgEditing';
 import { buildCustomEditorWebview, buildErrorWebview } from './webview';
+
+/** Long enough to avoid displaying a file that is still being written. */
+const FILE_CHANGE_DELAY_MS = 300;
 
 /**
  * Validates and normalizes crop bounds received from the webview.
@@ -80,6 +84,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   private readonly openPanels = new Map<vscode.WebviewPanel, vscode.Uri>();
   private readonly editQueueByFilePath = new Map<string, Promise<void>>();
   private readonly editHistory = new EditHistory();
+  private readonly renderedVersionByPanel = new Map<vscode.WebviewPanel, string>();
   private readonly galleryNavigationByPanel = new Map<vscode.WebviewPanel, { orderedFilePaths: string[]; currentPosition: number }>();
   private readonly pendingGalleryNavigationByUri = new Map<string, { orderedFilePaths: string[]; currentPosition: number }>();
 
@@ -212,7 +217,16 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
           }
         });
 
+        // Gallery navigation stays in the same folder, so one watcher is enough for the panel.
+        const watcher = watchFolderImages(
+          path.dirname(document.uri.fsPath),
+          FILE_CHANGE_DELAY_MS,
+          () => this.refreshModifiedImage(webviewPanel)
+        );
+
         webviewPanel.onDidDispose(() => {
+          watcher.dispose();
+          this.renderedVersionByPanel.delete(webviewPanel);
           this.openPanels.delete(webviewPanel);
           this.galleryNavigationByPanel.delete(webviewPanel);
           if (this.activePanel === webviewPanel) {
@@ -253,6 +267,29 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   }
 
   /**
+   * Renders a panel again when its image was modified outside the extension.
+   *
+   * @param panel Panel displaying the image.
+   */
+  private refreshModifiedImage(panel: vscode.WebviewPanel): void {
+    const imageUri = this.openPanels.get(panel);
+    if (!imageUri) {
+      return;
+    }
+
+    this.enqueueFileEdit(imageUri, async () => {
+      try {
+        const { key } = await getFileVersionInfo(imageUri.fsPath);
+        if (this.openPanels.get(panel) === imageUri && this.renderedVersionByPanel.get(panel) !== key) {
+          await this.renderPanelContent(panel, imageUri);
+        }
+      } catch {
+        // The file was removed or is still being written: keep the displayed image until its next change.
+      }
+    });
+  }
+
+  /**
    * Renders the image details webview HTML for a specific panel and image.
    *
    * @param panel Target webview panel.
@@ -274,6 +311,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     const fileVersionInfo = await getFileVersionInfo(filePath);
     const details = await getImageDetails(filePath, fileVersionInfo);
     const imageSrc = await getWebviewImageSource(panel.webview, filePath, fileVersionInfo);
+    this.renderedVersionByPanel.set(panel, fileVersionInfo.key);
 
     panel.webview.html = buildCustomEditorWebview(
       panel.webview,

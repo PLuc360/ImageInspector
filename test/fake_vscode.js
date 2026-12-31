@@ -43,7 +43,10 @@ function createPanel() {
     active: true,
     posted: [],
     receive: undefined,
-    onDidDispose: () => disposable,
+    onDidDispose: (listener) => {
+      panel.close = listener;
+      return disposable;
+    },
     onDidChangeViewState: () => disposable,
     reveal() {},
     webview: {
@@ -67,10 +70,17 @@ function createPanel() {
  */
 function activateExtension(storageDirectory) {
   const state = {
-    commands: {}, provider: undefined, galleryPanel: undefined, settings: {}, deletions: [], trashAvailable: true, warningAnswer: undefined
+    commands: {}, provider: undefined, galleryPanel: undefined, settings: {}, deletions: [], trashAvailable: true, warningAnswer: undefined,
+    fileWatchers: new Set()
   };
   const vscode = {
     Uri,
+    RelativePattern: class RelativePattern {
+      /** @param {Uri} baseUri Watched folder. */
+      constructor(baseUri) {
+        this.baseUri = baseUri;
+      }
+    },
     FileSystemError: class FileSystemError extends Error {},
     ViewColumn: { One: 1 },
     ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
@@ -97,10 +107,25 @@ function activateExtension(storageDirectory) {
     workspace: {
       getConfiguration: () => ({ get: (key, fallback) => state.settings[key] ?? fallback }),
       onDidChangeConfiguration: () => disposable,
+      createFileSystemWatcher: ({ baseUri }) => {
+        const listeners = [];
+        const listen = (listener) => listeners.push(listener);
+        const watcher = {
+          folderPath: baseUri.fsPath,
+          emit: (uri) => listeners.forEach((listener) => listener(uri)),
+          onDidCreate: listen,
+          onDidChange: () => disposable,
+          onDidDelete: () => disposable,
+          dispose: () => state.fileWatchers.delete(watcher)
+        };
+        state.fileWatchers.add(watcher);
+        return watcher;
+      },
       fs: {
         createDirectory: async (uri) => fs.mkdirSync(uri.fsPath, { recursive: true }),
         delete: async (uri, { useTrash }) => {
           await new Promise((resolve) => setTimeout(resolve, 40));
+          await state.beforeDelete?.();
           state.deletions.push({ name: path.basename(uri.fsPath), useTrash });
           if (useTrash && !state.trashAvailable) {
             throw new Error('Trash unavailable');
@@ -117,6 +142,13 @@ function activateExtension(storageDirectory) {
     subscriptions: [], extensionUri: Uri.file(ROOT), globalStorageUri: Uri.file(storageDirectory)
   });
 
+  state.reportFileChange = (filePath) => {
+    for (const watcher of state.fileWatchers) {
+      if (watcher.folderPath === path.dirname(filePath)) {
+        watcher.emit(Uri.file(filePath));
+      }
+    }
+  };
   state.openGallery = async (folderPath) => {
     await state.commands['imageInspector.openFolderGallery'](Uri.file(folderPath));
     return state.galleryPanel;

@@ -6,6 +6,7 @@ import * as path from 'path';
 import { createHash } from 'node:crypto';
 import * as vscode from 'vscode';
 import { processWithConcurrencyLimit } from './concurrency';
+import { appendToCacheFile, readCacheFile, rewriteCacheFile } from './galleryCacheFile';
 import { getImageDetails } from './imageDetails';
 import { type FileVersionInfo, getFileVersionInfo } from './imageFiles';
 import { galleryThumbnailCache, getGalleryThumbnailSource } from './imageSources';
@@ -35,18 +36,15 @@ type PersistedGalleryImageCacheEntry = {
   sortMtimeMs: number;
 };
 
-type PersistedFolderGalleryCache = {
-  version: 1;
-  folderPath: string;
-  updatedAt: number;
-  items: Record<string, PersistedGalleryImageCacheEntry>;
-};
+type FolderGalleryCache = Map<string, PersistedGalleryImageCacheEntry>;
 
-const PERSISTED_GALLERY_CACHE_VERSION = 1;
 const GALLERY_VERSION_INFO_LOAD_CONCURRENCY = 32;
+const CACHE_WRITE_DELAY_MS = 200;
 let galleryPersistentCacheDirectory: vscode.Uri | undefined;
-const folderGalleryCacheMemoryStore = new Map<string, PersistedFolderGalleryCache>();
-const folderGalleryCacheWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const folderGalleryCaches = new Map<string, Promise<FolderGalleryCache>>();
+/** Changes not written to disk yet, by folder. */
+const pendingCacheChanges = new Map<string, Map<string, PersistedGalleryImageCacheEntry | null>>();
+let cacheWriteTask: Promise<void> = Promise.resolve();
 
 /**
  * Initializes the persistent gallery cache directory inside VS Code storage.
@@ -62,30 +60,16 @@ export async function initializePersistentGalleryCache(context: vscode.Extension
  * Returns the on-disk cache file path for one folder gallery.
  *
  * @param folderPath Absolute folder path.
- * @returns Cache file URI, or undefined when the storage directory is unavailable.
+ * @param extension File extension, which depends on the cache format.
+ * @returns Cache file path, or undefined when the storage directory is unavailable.
  */
-function getFolderGalleryCacheFileUri(folderPath: string): vscode.Uri | undefined {
+function getFolderGalleryCacheFilePath(folderPath: string, extension: '.jsonl' | '.json' = '.jsonl'): string | undefined {
   if (!galleryPersistentCacheDirectory) {
     return undefined;
   }
 
   const folderHash = createHash('sha1').update(folderPath).digest('hex');
-  return vscode.Uri.joinPath(galleryPersistentCacheDirectory, `${folderHash}.json`);
-}
-
-/**
- * Builds an empty persistent cache payload for one gallery folder.
- *
- * @param folderPath Absolute folder path.
- * @returns Empty cache object.
- */
-function createEmptyFolderGalleryCache(folderPath: string): PersistedFolderGalleryCache {
-  return {
-    version: PERSISTED_GALLERY_CACHE_VERSION,
-    folderPath,
-    updatedAt: Date.now(),
-    items: {}
-  };
+  return path.join(galleryPersistentCacheDirectory.fsPath, `${folderHash}${extension}`);
 }
 
 /**
@@ -115,90 +99,107 @@ function isPersistedGalleryImageCacheEntry(value: unknown): value is PersistedGa
  * Loads the persisted cache for one folder, keeping a validated in-memory copy.
  *
  * @param folderPath Absolute folder path.
- * @returns Persistent cache object for the folder.
+ * @returns Cached entries by image file path.
  */
-async function loadFolderGalleryCache(folderPath: string): Promise<PersistedFolderGalleryCache> {
-  const cached = folderGalleryCacheMemoryStore.get(folderPath);
-  if (cached) {
-    return cached;
+function loadFolderGalleryCache(folderPath: string): Promise<FolderGalleryCache> {
+  let cache = folderGalleryCaches.get(folderPath);
+  if (!cache) {
+    cache = readFolderGalleryCache(folderPath);
+    folderGalleryCaches.set(folderPath, cache);
   }
 
-  const cacheFileUri = getFolderGalleryCacheFileUri(folderPath);
-  if (!cacheFileUri) {
-    const emptyCache = createEmptyFolderGalleryCache(folderPath);
-    folderGalleryCacheMemoryStore.set(folderPath, emptyCache);
-    return emptyCache;
+  return cache;
+}
+
+/**
+ * Reads the cache file of one folder.
+ *
+ * @param folderPath Absolute folder path.
+ * @returns Valid entries, or an empty cache when it cannot be read.
+ */
+async function readFolderGalleryCache(folderPath: string): Promise<FolderGalleryCache> {
+  const cache: FolderGalleryCache = new Map();
+  const cacheFilePath = getFolderGalleryCacheFilePath(folderPath);
+  if (!cacheFilePath) {
+    return cache;
   }
 
   try {
-    const rawCache = await fs.readFile(cacheFileUri.fsPath, 'utf8');
-    const parsedCache = JSON.parse(rawCache) as {
-      version?: unknown;
-      folderPath?: unknown;
-      updatedAt?: unknown;
-      items?: unknown;
-    };
-
-    const itemsRecord: Record<string, PersistedGalleryImageCacheEntry> = {};
-    if (parsedCache.items && typeof parsedCache.items === 'object') {
-      for (const [filePath, entry] of Object.entries(parsedCache.items as Record<string, unknown>)) {
-        if (typeof filePath === 'string' && isPersistedGalleryImageCacheEntry(entry)) {
-          itemsRecord[filePath] = entry;
-        }
+    const values = await readCacheFile(cacheFilePath) ?? await migrateFolderGalleryCache(folderPath, cacheFilePath);
+    for (const [filePath, entry] of values) {
+      if (isPersistedGalleryImageCacheEntry(entry)) {
+        cache.set(filePath, entry);
       }
     }
-
-    const normalizedCache: PersistedFolderGalleryCache = {
-      version: PERSISTED_GALLERY_CACHE_VERSION,
-      folderPath,
-      updatedAt: typeof parsedCache.updatedAt === 'number' ? parsedCache.updatedAt : 0,
-      items: itemsRecord
-    };
-
-    folderGalleryCacheMemoryStore.set(folderPath, normalizedCache);
-    return normalizedCache;
   } catch {
-    const emptyCache = createEmptyFolderGalleryCache(folderPath);
-    folderGalleryCacheMemoryStore.set(folderPath, emptyCache);
-    return emptyCache;
+    // Rebuild the cache when it is unreadable.
+  }
+
+  return cache;
+}
+
+/**
+ * Converts the cache written by versions before 1.21, a single JSON object rewritten on each change.
+ *
+ * @param folderPath Absolute folder path.
+ * @param cacheFilePath Cache file to create.
+ * @returns Entries of the previous cache, if any.
+ */
+async function migrateFolderGalleryCache(folderPath: string, cacheFilePath: string): Promise<Map<string, unknown>> {
+  const previousFilePath = getFolderGalleryCacheFilePath(folderPath, '.json');
+  if (!previousFilePath) {
+    return new Map();
+  }
+
+  try {
+    const { items } = JSON.parse(await fs.readFile(previousFilePath, 'utf8')) as { items?: object };
+    const values = new Map<string, unknown>(Object.entries(items ?? {}));
+    await rewriteCacheFile(cacheFilePath, values);
+    await fs.rm(previousFilePath, { force: true });
+    return values;
+  } catch {
+    return new Map();
   }
 }
 
 /**
- * Writes one folder cache to disk.
+ * Updates one cache entry, and schedules one grouped disk write.
  *
  * @param folderPath Absolute folder path.
+ * @param filePath Absolute image file path.
+ * @param entry New entry, or null to remove it.
  */
-async function persistFolderGalleryCache(folderPath: string): Promise<void> {
-  const cacheFileUri = getFolderGalleryCacheFileUri(folderPath);
-  const cachePayload = folderGalleryCacheMemoryStore.get(folderPath);
-  if (!cacheFileUri || !cachePayload) {
+async function updateFolderGalleryCache(
+  folderPath: string,
+  filePath: string,
+  entry: PersistedGalleryImageCacheEntry | null
+): Promise<void> {
+  const cache = await loadFolderGalleryCache(folderPath);
+  if (entry) {
+    cache.set(filePath, entry);
+  } else if (!cache.delete(filePath)) {
     return;
   }
 
-  cachePayload.updatedAt = Date.now();
-  await fs.writeFile(cacheFileUri.fsPath, JSON.stringify(cachePayload), 'utf8');
-}
-
-/**
- * Schedules one batched disk write for a folder gallery cache.
- *
- * @param folderPath Absolute folder path.
- */
-function scheduleFolderGalleryCachePersist(folderPath: string): void {
-  const existingTimer = folderGalleryCacheWriteTimers.get(folderPath);
-  if (existingTimer) {
-    clearTimeout(existingTimer);
+  const pendingChanges = pendingCacheChanges.get(folderPath);
+  if (pendingChanges) {
+    pendingChanges.set(filePath, entry);
+    return;
   }
 
-  const nextTimer = setTimeout(() => {
-    folderGalleryCacheWriteTimers.delete(folderPath);
-    persistFolderGalleryCache(folderPath).catch(() => {
-      // Ignore cache write errors and continue with runtime behavior.
-    });
-  }, 200);
-
-  folderGalleryCacheWriteTimers.set(folderPath, nextTimer);
+  pendingCacheChanges.set(folderPath, new Map([[filePath, entry]]));
+  setTimeout(() => {
+    const changes = pendingCacheChanges.get(folderPath);
+    const cacheFilePath = getFolderGalleryCacheFilePath(folderPath);
+    pendingCacheChanges.delete(folderPath);
+    if (changes && cacheFilePath) {
+      cacheWriteTask = cacheWriteTask
+        .then(() => appendToCacheFile(cacheFilePath, changes))
+        .catch(() => {
+          // Ignore cache write errors and continue with runtime behavior.
+        });
+    }
+  }, CACHE_WRITE_DELAY_MS);
 }
 
 /**
@@ -208,13 +209,7 @@ function scheduleFolderGalleryCachePersist(folderPath: string): void {
  * @param filePath Absolute image file path.
  */
 export async function removePersistedGalleryImageMeta(folderPath: string, filePath: string): Promise<void> {
-  const cachePayload = await loadFolderGalleryCache(folderPath);
-  if (!(filePath in cachePayload.items)) {
-    return;
-  }
-
-  delete cachePayload.items[filePath];
-  scheduleFolderGalleryCachePersist(folderPath);
+  await updateFolderGalleryCache(folderPath, filePath, null);
 }
 
 /**
@@ -227,17 +222,13 @@ export async function prunePersistedGalleryImageMetas(
   folderPath: string,
   existingFilePaths: readonly string[]
 ): Promise<void> {
-  const { items } = await loadFolderGalleryCache(folderPath);
+  const cache = await loadFolderGalleryCache(folderPath);
   const existingPaths = new Set(existingFilePaths);
-  const missingPaths = Object.keys(items).filter((filePath) => !existingPaths.has(filePath));
-  if (missingPaths.length === 0) {
-    return;
+  for (const filePath of Array.from(cache.keys())) {
+    if (!existingPaths.has(filePath)) {
+      await updateFolderGalleryCache(folderPath, filePath, null);
+    }
   }
-
-  for (const filePath of missingPaths) {
-    delete items[filePath];
-  }
-  scheduleFolderGalleryCachePersist(folderPath);
 }
 
 /**
@@ -275,8 +266,7 @@ export async function getPersistedGalleryImageMeta(
   filePath: string,
   fileVersionInfo: FileVersionInfo
 ): Promise<GalleryImageMeta | undefined> {
-  const cachePayload = await loadFolderGalleryCache(folderPath);
-  const cachedEntry = cachePayload.items[filePath];
+  const cachedEntry = (await loadFolderGalleryCache(folderPath)).get(filePath);
   if (!cachedEntry || cachedEntry.versionKey !== fileVersionInfo.key) {
     return undefined;
   }
@@ -297,8 +287,7 @@ async function persistGalleryImageMeta(
   fileVersionInfo: FileVersionInfo,
   meta: GalleryImageMeta
 ): Promise<void> {
-  const cachePayload = await loadFolderGalleryCache(folderPath);
-  cachePayload.items[meta.filePath] = {
+  await updateFolderGalleryCache(folderPath, meta.filePath, {
     versionKey: fileVersionInfo.key,
     name: meta.name,
     type: meta.type,
@@ -308,8 +297,7 @@ async function persistGalleryImageMeta(
     mtimeMs: meta.mtimeMs,
     thumbUrl: meta.thumbUrl ?? '',
     sortMtimeMs: meta.sortMtimeMs ?? meta.mtimeMs
-  };
-  scheduleFolderGalleryCachePersist(folderPath);
+  });
 }
 
 /**

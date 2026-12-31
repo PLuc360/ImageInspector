@@ -16,6 +16,7 @@
   const scrollKey = `galleryScrollY:${galleryId}`;
   const persistedGalleryState = readPersistedGalleryState();
 
+  const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   let galleryImages = [];
   let galleryDataReceived = false;
   /** Revision of the host image list matching `galleryImages`. */
@@ -388,16 +389,16 @@
       let cmp = 0;
 
       if (currentSort === 'name') {
-        cmp = leftName.localeCompare(rightName, undefined, { sensitivity: 'base', numeric: true });
+        cmp = NAME_COLLATOR.compare(leftName, rightName);
       } else if (currentSort === 'type') {
-        cmp = leftType.localeCompare(rightType, undefined, { sensitivity: 'base', numeric: true })
-          || leftName.localeCompare(rightName, undefined, { sensitivity: 'base', numeric: true });
+        cmp = NAME_COLLATOR.compare(leftType, rightType)
+          || NAME_COLLATOR.compare(leftName, rightName);
       } else if (currentSort === 'size') {
         cmp = (leftSize - rightSize)
-          || leftName.localeCompare(rightName, undefined, { sensitivity: 'base', numeric: true });
+          || NAME_COLLATOR.compare(leftName, rightName);
       } else if (currentSort === 'date') {
         cmp = (leftDate - rightDate)
-          || leftName.localeCompare(rightName, undefined, { sensitivity: 'base', numeric: true });
+          || NAME_COLLATOR.compare(leftName, rightName);
       }
 
       return currentSortOrder === 'asc' ? cmp : -cmp;
@@ -1334,26 +1335,67 @@
   }
 
   /**
-   * Builds a stable lightweight signature for one gallery data snapshot.
-   * @param {any[]} images Gallery metadata array.
-   * @returns {string} Comparable signature for change detection.
+   * Indicates whether two image lists would display the same gallery.
+   *
+   * @param {any[]} left Gallery metadata array.
+   * @param {any[]} right Gallery metadata array.
+   * @returns {boolean} True when nothing displayed differs.
    */
-  function buildGalleryDataSignature(images) {
-    if (!Array.isArray(images) || images.length === 0) {
-      return '';
+  function areGalleryImagesEqual(left, right) {
+    const keys = ['filePath', 'name', 'type', 'size', 'mtimeMs', 'sortMtimeMs', 'width', 'height', 'thumbUrl'];
+    return left.length === right.length
+      && left.every((image, index) => keys.every((key) => image[key] === right[index][key]));
+  }
+
+  /**
+   * Replaces the gallery images, keeping the selection on the same files.
+   *
+   * @param {any[]} images New gallery metadata array.
+   * @param {number} revision Host revision of these images.
+   * @param {boolean} resetSelection Whether to clear the selection.
+   */
+  function setGalleryImages(images, revision, resetSelection) {
+    closeActiveContextMenu();
+    // Images added or removed in the folder shift the indexes.
+    const selectedPaths = new Set(selectedIndexes.map((index) => galleryImages[index]?.filePath));
+    galleryImages = images;
+    galleryRevision = revision;
+    lastNavigationOrderSignature = '';
+    activeDuplicateGroupKey = '';
+    activeDuplicateFocusIndex = 0;
+    syncGalleryLoadingProgressFromImages();
+    selectedIndexes = resetSelection || selectedPaths.size === 0
+      ? []
+      : images.flatMap((image, index) => (selectedPaths.has(image.filePath) ? [index] : []));
+    selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
+    localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+  }
+
+  /**
+   * Applies images added or removed in the folder.
+   *
+   * @param {{ removedPaths: string[], added: Array<{ index: number, image: any }>, revision: number }} update
+   *   Host update, with added images sorted by their final index.
+   */
+  function applyImageListUpdate({ removedPaths, added, revision }) {
+    if (!galleryDataReceived) {
+      // The full list requested on startup already includes this update.
+      return;
     }
 
-    return images.map((img) => [
-      String(img?.filePath ?? ''),
-      String(img?.name ?? ''),
-      String(img?.type ?? ''),
-      String(img?.size ?? 0),
-      String(img?.mtimeMs ?? 0),
-      String(img?.sortMtimeMs ?? 0),
-      String(img?.width ?? 0),
-      String(img?.height ?? 0),
-      String(img?.thumbUrl ?? '')
-    ].join('|')).join('||');
+    if (revision !== galleryRevision + 1) {
+      window.vscodeApi?.postMessage({ type: 'request-gallery-data', revision: galleryRevision });
+      return;
+    }
+
+    const removed = new Set(removedPaths);
+    const images = galleryImages.filter((image) => !removed.has(image.filePath));
+    for (const { index, image } of added) {
+      images.splice(index, 0, image);
+    }
+    setGalleryImages(images, revision, false);
+    scheduleGalleryRefresh();
+    scheduleNavigationOrderSync(true);
   }
 
   /**
@@ -1578,9 +1620,12 @@
 
     // Resolve paths first: indexes shift as soon as the tiles are removed.
     const filePaths = indexesToRemove.map((index) => galleryImages[index].filePath);
+    const revision = galleryRevision;
     removeImagesFromGallery(indexesToRemove);
+    // The host also counts this deletion as one revision.
+    galleryRevision += 1;
     if (window.vscodeApi && typeof window.vscodeApi.postMessage === 'function') {
-      window.vscodeApi.postMessage({ type: 'remove-image', filePaths });
+      window.vscodeApi.postMessage({ type: 'remove-image', filePaths, revision });
     }
   }
 
@@ -1590,8 +1635,7 @@
    * @returns {boolean} True when a deletion was scheduled.
    */
   function deleteCurrentSelection() {
-    const indexesToRemove = sanitizeSelectedIndexes([...selectedIndexes]);
-    if (indexesToRemove.length === 0) {
+    if (sanitizeSelectedIndexes(selectedIndexes).length === 0) {
       return false;
     }
 
@@ -1602,7 +1646,8 @@
 
     lastDeleteSelectionRequestAt = now;
     window.requestAnimationFrame(() => {
-      deleteSelectedImages(indexesToRemove);
+      // Read the selection now: its indexes may have changed since the request.
+      deleteSelectedImages(selectedIndexes);
     });
     return true;
   }
@@ -1733,9 +1778,6 @@
   function buildGalleryMenu() {
     const header = document.querySelector('.gallery-header');
     if (!header) return;
-    const oldMenu = header.querySelector('.gallery-menu');
-    if (oldMenu) oldMenu.remove();
-
     const availableTypes = Array.from(
       new Set(
         galleryImages
@@ -1743,6 +1785,17 @@
           .filter(Boolean)
       )
     ).sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true }));
+
+    // Keep the current menu when its content is unchanged, so the user can go on typing or filtering.
+    const typesKey = availableTypes.join('|');
+    const oldMenu = header.querySelector('.gallery-menu');
+    if (oldMenu instanceof HTMLElement && oldMenu.dataset.types === typesKey) {
+      return;
+    }
+
+    const oldSearchInput = document.activeElement?.id === 'gallery-search-input' ? document.activeElement : null;
+    const searchCaret = oldSearchInput instanceof HTMLInputElement ? oldSearchInput.selectionStart : null;
+    oldMenu?.remove();
 
     currentFilterTypes = normalizeTypeFilters(
       currentFilterTypes.filter((type) => availableTypes.includes(type))
@@ -1764,6 +1817,7 @@
 
     const menu = document.createElement('div');
     menu.className = 'gallery-menu';
+    menu.dataset.types = typesKey;
     menu.setAttribute('role', 'toolbar');
     menu.setAttribute('aria-label', 'Gallery filters and sorting');
     menu.innerHTML = `
@@ -1849,6 +1903,11 @@
         showToolbarClickHalo(controlElement);
       }, { passive: true });
     });
+
+    if (searchCaret !== null) {
+      searchInput.focus();
+      searchInput.setSelectionRange(searchCaret, searchCaret);
+    }
 
     searchInput.addEventListener('input', (event) => {
       const target = event.target;
@@ -2211,25 +2270,10 @@
     }
     if (msg.type === 'gallery-data') {
       if (Array.isArray(msg.images)) {
-        const previousGallerySignature = buildGalleryDataSignature(galleryImages);
-        const nextGallerySignature = buildGalleryDataSignature(msg.images);
-        const galleryDataChanged = previousGallerySignature !== nextGallerySignature;
-        const isFirstGalleryData = !galleryDataReceived;
+        const shouldRefresh = !galleryDataReceived || !areGalleryImagesEqual(galleryImages, msg.images);
         galleryDataReceived = true;
-        galleryImages = msg.images;
-        galleryRevision = msg.revision;
-        lastNavigationOrderSignature = '';
-        activeDuplicateGroupKey = '';
-        activeDuplicateFocusIndex = 0;
-        syncGalleryLoadingProgressFromImages();
-        if (msg.resetSelection === true) {
-          selectedIndexes = [];
-        } else {
-          selectedIndexes = sanitizeSelectedIndexes(selectedIndexes);
-        }
-        selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
-        localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
-        if (galleryDataChanged || isFirstGalleryData) {
+        setGalleryImages(msg.images, msg.revision, msg.resetSelection === true);
+        if (shouldRefresh) {
           if (document.readyState === 'complete' || document.readyState === 'interactive') {
             scheduleGalleryRefresh();
             scheduleNavigationOrderSync(true);
@@ -2244,6 +2288,9 @@
           updateSelectionToolbar();
         }
       }
+    }
+    if (msg.type === 'update-image-list') {
+      applyImageListUpdate(msg);
     }
     if (msg.type === 'update-image-meta') {
       const { index, meta } = msg;
