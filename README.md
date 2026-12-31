@@ -68,7 +68,7 @@ npm run compile
 
 ### From local VSIX package
 
-The workspace also includes a local VSIX package (example: image-inspector-1.6.0.vsix) that can be installed directly from VS Code.
+Build a package with `npm run package` (see Development), then run "Extensions: Install from VSIX..." in VS Code.
 
 ## Usage
 
@@ -201,6 +201,7 @@ Scripts:
 ```sh
 npm run compile
 npm run watch
+npm test
 npm run lint
 ```
 
@@ -210,13 +211,19 @@ Recommended flow:
 2. npm run compile
 3. Press F5 in VS Code to start Extension Development Host
 
-Build the VSIX package:
+Build the VSIX packages (requires Node.js 22+):
 
 ```sh
-npx @vscode/vsce package
+npm run package
+npm run package -- darwin-arm64 linux-x64
+npm run package -- all
 ```
 
-This runs `npm run compile` (via `vscode:prepublish`) and generates `image-inspector-<version>.vsix` at the project root.
+Without a target, the package is built for the current platform. Each `image-inspector-<target>-<version>.vsix` is generated at the project root and only contains the sharp binaries of its target. Available targets: `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`.
+
+Do not run `vsce package` directly: the package would contain the binaries of your machine without declaring its platform. VS Code does not block a local VSIX built for another platform, so check the target in the file name before installing.
+
+`npm test` also requires Node.js 22+. Webview tests need Chrome, Edge or Chromium (or `CHROME_PATH`) and are skipped otherwise.
 
 
 ## License
@@ -296,7 +303,7 @@ npm run compile
 
 ### Depuis un package VSIX local
 
-Le projet contient aussi un package VSIX local (exemple: image-inspector-1.6.0.vsix) qui peut être installé via VS Code.
+Générer un package avec `npm run package` (voir Développement), puis lancer « Extensions: Installer à partir de VSIX... » dans VS Code.
 
 ## Utilisation
 
@@ -429,6 +436,7 @@ Scripts:
 ```sh
 npm run compile
 npm run watch
+npm test
 npm run lint
 ```
 
@@ -438,13 +446,19 @@ Cycle recommandé:
 2. npm run compile
 3. F5 dans VS Code pour ouvrir un Extension Development Host
 
-Générer le package VSIX:
+Générer les packages VSIX (Node.js 22+ requis):
 
 ```sh
-npx @vscode/vsce package
+npm run package
+npm run package -- darwin-arm64 linux-x64
+npm run package -- all
 ```
 
-Cette commande lance `npm run compile` (via `vscode:prepublish`) et génère `image-inspector-<version>.vsix` à la racine du projet.
+Sans cible, le package est généré pour la plateforme courante. Chaque `image-inspector-<cible>-<version>.vsix` est généré à la racine du projet et ne contient que les binaires sharp de sa cible. Cibles disponibles: `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`, `linux-x64`, `linux-arm64`.
+
+Ne pas lancer `vsce package` directement: le package contiendrait les binaires de votre machine sans déclarer sa plateforme. VS Code ne bloque pas un VSIX local prévu pour une autre plateforme: vérifier la cible dans le nom du fichier avant de l'installer.
+
+`npm test` nécessite aussi Node.js 22+. Les tests des webviews utilisent Chrome, Edge ou Chromium (ou `CHROME_PATH`) et sont ignorés sinon.
 
 ## Licence
 

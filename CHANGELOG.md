@@ -5,12 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [1.21.0] - 2026-12-31
+### Added
+- Added an automated test suite, run with `npm test`.
+- Added `npm run package` to build VSIX packages for Windows, macOS and Linux (x64 and arm64).
+
 ### Changed
 - Gallery deletions now move files to the system trash. When the trash is unavailable, a confirmation is required before deleting permanently.
 - `Delete` and `Backspace` now only delete gallery images when the gallery itself has keyboard focus.
 - Text editors showing an image deleted from the gallery are no longer closed automatically.
 - Images hidden by gallery filters are now removed from the selection, so actions only apply to visible images.
 - Saved edits now keep EXIF data, color profile and density for single-page images. JPEG, lossy WebP and AVIF are saved in high quality, and lossless formats stay lossless. Edited files can be larger than before.
+- VSIX packages are now built per platform: their name and manifest state the target, and they only contain its native binaries.
 
 ### Fixed
 - Fixed `Backspace`/`Delete` deleting the selected gallery images while typing in the search field or working in another part of VS Code.
@@ -23,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed gallery searches such as `width>1000` not being updated while image metadata loads.
 - Fixed unreadable images staying on `Loading...` and keeping the gallery progress bar active.
 - Fixed previous/next navigation order being wrong after deleting images from the gallery.
+
+### Security
+- Updated `sharp` to 0.35.6 to fix a high-severity vulnerability.
 
 ## [1.20.2] - 2026-11-04
 ### Changed

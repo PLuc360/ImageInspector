@@ -5,7 +5,7 @@
  */
 import type { Metadata, Sharp } from 'sharp';
 
-type SharpModule = typeof import('sharp');
+type SharpModule = typeof import('sharp').default;
 
 export type RotationDirection = 'left' | 'right';
 export type MirrorAxis = 'horizontal' | 'vertical';

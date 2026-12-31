@@ -1204,7 +1204,7 @@ import {
   type ImageDetailsViewModel
 } from './webview';
 
-type SharpModule = typeof import('sharp');
+type SharpModule = typeof import('sharp').default;
 
 let sharpModulePromise: Promise<SharpModule> | undefined;
 
@@ -1215,11 +1215,7 @@ let sharpModulePromise: Promise<SharpModule> | undefined;
  */
 async function getSharp(): Promise<SharpModule> {
   if (!sharpModulePromise) {
-    sharpModulePromise = import('sharp').then((module) => {
-      const resolvedSharp = (module as unknown as { default?: SharpModule }).default
-        ?? (module as unknown as SharpModule);
-      return resolvedSharp;
-    });
+    sharpModulePromise = import('sharp').then((module) => module.default);
   }
 
   return sharpModulePromise;
