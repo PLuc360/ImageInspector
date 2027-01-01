@@ -6,6 +6,10 @@
 
   const vscodeApi = typeof window.acquireVsCodeApi === 'function' ? window.acquireVsCodeApi() : undefined;
   const EMPTY_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+  /** Status sent by the extension before the first scan. */
+  const NOT_SCANNED_STATUS = 'Not scanned';
+  /** Extensions that have their own color in badge.css. */
+  const BADGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg', 'tiff', 'tif', 'avif', 'heic', 'heif', 'ico'];
   let duplicateScanRunning = false;
   let duplicateGroupsCount = 0;
   let activeGroupFilePaths = [];
@@ -41,6 +45,41 @@
   }
 
   /**
+   * Replays the click animation of the gallery on an element.
+   * @param {HTMLElement} element Clicked element.
+   */
+  function showClickHalo(element) {
+    element.classList.remove('click-halo');
+    void element.offsetWidth;
+    element.classList.add('click-halo');
+  }
+
+  /**
+   * Formats a file size like the gallery.
+   * @param {number} size Size in bytes.
+   * @returns {string} Readable size.
+   */
+  function formatFileSize(size) {
+    if (size < 1024) return `${size} bytes`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  /**
+   * Creates one information badge.
+   * @param {string} text Badge text.
+   * @param {string} [className] Additional class.
+   * @returns {HTMLElement} Badge element.
+   */
+  function createBadge(text, className = '') {
+    const badge = document.createElement('span');
+    badge.className = `badge ${className}`.trim();
+    badge.textContent = text;
+    return badge;
+  }
+
+  /**
    * Compares two file-path arrays for strict ordered equality.
    * @param {string[]} left Left-side path list.
    * @param {string[]} right Right-side path list.
@@ -62,22 +101,19 @@
   function updateDuplicateScanStatus(statusText, isRunning) {
     const statusElement = document.getElementById('duplicate-search-status');
     const runButton = document.getElementById('duplicate-search-run-button');
-    const runButtonLabel = runButton?.querySelector('.duplicate-run-button-label');
 
     duplicateScanRunning = isRunning;
 
     if (statusElement instanceof HTMLElement) {
       statusElement.textContent = statusText;
+      // The progress bar takes its place during a scan.
+      statusElement.hidden = isRunning;
     }
 
     if (runButton instanceof HTMLButtonElement) {
       runButton.disabled = isRunning;
       runButton.title = isRunning ? 'Duplicate search is running' : 'Search duplicates';
       runButton.setAttribute('aria-label', runButton.title);
-    }
-
-    if (runButtonLabel instanceof HTMLElement) {
-      runButtonLabel.textContent = isRunning ? 'Scanning' : 'Scan';
     }
   }
 
@@ -88,7 +124,7 @@
   function updateDuplicateSearchProgress(progress) {
     const progressContainer = document.getElementById('duplicate-search-progress');
     const progressLabel = document.getElementById('duplicate-search-progress-label');
-    const progressTrack = document.querySelector('.duplicate-search-progress-track');
+    const progressTrack = document.getElementById('duplicate-search-progress-track');
     const progressBar = document.getElementById('duplicate-search-progress-bar');
 
     if (!(progressContainer instanceof HTMLElement)
@@ -122,10 +158,11 @@
   }
 
   /**
-   * Clears the duplicate groups list and displays a placeholder message.
-   * @param {string} message Placeholder message to display.
+   * Clears the duplicate groups list and displays the centered empty state of the gallery.
+   * @param {string} title Main message, or an empty string to leave the list empty.
+   * @param {string} [subtitle] Additional explanation.
    */
-  function resetDuplicateGroupsList(message) {
+  function resetDuplicateGroupsList(title, subtitle = '') {
     const list = document.getElementById('duplicate-groups-list');
     if (!(list instanceof HTMLElement)) {
       return;
@@ -134,10 +171,34 @@
     duplicateGroupsCount = 0;
     activeGroupRow = null;
     list.innerHTML = '';
-    const placeholder = document.createElement('p');
-    placeholder.className = 'duplicate-groups-empty';
-    placeholder.textContent = message;
+    if (!title) {
+      return;
+    }
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'gallery-empty';
+    placeholder.innerHTML = '<div class="gallery-empty-icon" aria-hidden="true">'
+      + '<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">'
+      + '<rect x="3" y="7" width="12" height="12" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4"/></svg></div>'
+      + '<p class="gallery-empty-title"></p><p class="gallery-empty-subtitle"></p>';
+    placeholder.querySelector('.gallery-empty-title').textContent = title;
+    placeholder.querySelector('.gallery-empty-subtitle').textContent = subtitle;
     list.appendChild(placeholder);
+  }
+
+  /**
+   * Displays the empty state matching the scan state.
+   * @param {boolean} isRunning Whether a scan is running.
+   * @param {string} status Scan status.
+   */
+  function showEmptyState(isRunning, status) {
+    if (isRunning) {
+      resetDuplicateGroupsList('Searching for duplicates', 'Comparing the files of this folder.');
+    } else if (status === NOT_SCANNED_STATUS) {
+      resetDuplicateGroupsList('No scan yet', 'Press Scan to find identical files in this folder.');
+    } else {
+      resetDuplicateGroupsList(status);
+    }
   }
 
   /**
@@ -160,7 +221,7 @@
 
   /**
    * Appends one duplicate group row with preview thumbnail and file names.
-   * @param {{ thumbnailSrc: string; fileNames: string[]; filePaths: string[]; fileCount: number }} group
+   * @param {{ thumbnailSrc: string; fileNames: string[]; filePaths: string[]; fileCount: number; size?: number; width?: number; height?: number }} group
    */
   function appendDuplicateGroup(group) {
     const list = document.getElementById('duplicate-groups-list');
@@ -199,10 +260,18 @@
     const body = document.createElement('div');
     body.className = 'duplicate-group-body';
 
-    const title = document.createElement('div');
-    title.className = 'duplicate-group-title';
+    const meta = document.createElement('div');
+    meta.className = 'duplicate-group-meta';
     const count = Number.isFinite(group?.fileCount) ? Math.max(2, Number(group.fileCount)) : files.length;
-    title.textContent = count === 2 ? '2 duplicate files' : `${String(count)} duplicate files`;
+    const extension = files[0].split('.').pop().toLowerCase();
+    meta.appendChild(createBadge(`${String(count)} files`));
+    meta.appendChild(createBadge(extension.toUpperCase(), BADGE_EXTENSIONS.includes(extension) ? `badge-ext-${extension}` : ''));
+    if (group.size > 0) {
+      meta.appendChild(createBadge(formatFileSize(group.size)));
+    }
+    if (group.width > 0 && group.height > 0) {
+      meta.appendChild(createBadge(`${String(group.width)}×${String(group.height)}`));
+    }
 
     const filesLabel = document.createElement('div');
     filesLabel.className = 'duplicate-group-files';
@@ -221,6 +290,7 @@
       }
 
       setActiveGroupRow(row);
+      showClickHalo(row);
       updateDuplicateNavigationButtons();
       if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
         vscodeApi.postMessage({ type: 'select-duplicate-group', filePaths });
@@ -240,8 +310,8 @@
       activateGroupSelection();
     });
 
-    body.appendChild(title);
     body.appendChild(filesLabel);
+    body.appendChild(meta);
     row.appendChild(preview);
     row.appendChild(body);
     list.appendChild(row);
@@ -285,10 +355,8 @@
    */
   function applyDuplicatePanelState(state) {
     const groups = Array.isArray(state?.groups) ? state.groups : [];
-    updateDuplicateScanStatus(
-      typeof state?.status === 'string' ? state.status : 'Idle',
-      state?.isRunning === true
-    );
+    const status = typeof state?.status === 'string' ? state.status : NOT_SCANNED_STATUS;
+    updateDuplicateScanStatus(status, state?.isRunning === true);
     updateDuplicateSearchProgress(state?.progress || { active: false, completed: 0, total: 0 });
 
     if (groups.length === 0) {
@@ -296,7 +364,7 @@
       activeGroupFocusIndex = 0;
       setActiveGroupRow(null);
       updateDuplicateNavigationButtons();
-      resetDuplicateGroupsList('No duplicate scan started.');
+      showEmptyState(state?.isRunning === true, status);
       return;
     }
 
@@ -335,9 +403,10 @@
           return;
         }
 
+        showClickHalo(runButton);
         updateDuplicateScanStatus('Starting scan...', true);
         updateDuplicateSearchProgress({ active: true, completed: 0, total: 1, label: 'Scanning files...' });
-        resetDuplicateGroupsList('Scanning for duplicate groups...');
+        showEmptyState(true, '');
 
         if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
           vscodeApi.postMessage({ type: 'start-duplicate-search' });
@@ -352,6 +421,7 @@
           return;
         }
 
+        showClickHalo(prevButton);
         activeGroupFocusIndex = (activeGroupFocusIndex - 1 + activeGroupFilePaths.length) % activeGroupFilePaths.length;
         updateDuplicateNavigationButtons();
         vscodeApi.postMessage({ type: 'navigate-duplicate-group', filePaths: activeGroupFilePaths, direction: 'prev' });
@@ -365,13 +435,15 @@
           return;
         }
 
+        showClickHalo(nextButton);
         activeGroupFocusIndex = (activeGroupFocusIndex + 1) % activeGroupFilePaths.length;
         updateDuplicateNavigationButtons();
         vscodeApi.postMessage({ type: 'navigate-duplicate-group', filePaths: activeGroupFilePaths, direction: 'next' });
       });
     }
 
-    updateDuplicateScanStatus('Idle', false);
+    updateDuplicateScanStatus(NOT_SCANNED_STATUS, false);
+    showEmptyState(false, NOT_SCANNED_STATUS);
     updateDuplicateSearchProgress({ active: false, completed: 0, total: 0, label: 'Scanning files...' });
     updateDuplicateNavigationButtons();
 
@@ -408,7 +480,7 @@
         total: msg.total,
         label: typeof msg.label === 'string' ? msg.label : 'Scanning files...'
       });
-      resetDuplicateGroupsList('Scanning for duplicate groups...');
+      showEmptyState(true, '');
     }
 
     if (msg.type === 'duplicate-scan-progress') {
@@ -428,14 +500,14 @@
       updateDuplicateSearchProgress({ active: false, completed: msg.total, total: msg.total, label: 'Scan complete' });
       updateDuplicateScanStatus(typeof msg.status === 'string' ? msg.status : 'Scan complete', false);
       if (duplicateGroupsCount === 0) {
-        resetDuplicateGroupsList('No duplicates found.');
+        showEmptyState(false, typeof msg.status === 'string' ? msg.status : 'No duplicates found');
       }
     }
 
     if (msg.type === 'duplicate-scan-error') {
       updateDuplicateSearchProgress({ active: false, completed: 0, total: 0, label: 'Scan failed' });
       updateDuplicateScanStatus('Scan failed', false);
-      resetDuplicateGroupsList(typeof msg.message === 'string' ? msg.message : 'Duplicate search failed.');
+      resetDuplicateGroupsList('Scan failed', typeof msg.message === 'string' ? msg.message : 'Duplicate search failed.');
     }
   });
 })();

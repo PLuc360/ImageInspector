@@ -12,6 +12,10 @@ export interface DuplicateGroupMessage {
   fileNames: string[];
   filePaths: string[];
   fileCount: number;
+  /** Size in bytes, or 0 while the metadata is loading. */
+  size: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -66,7 +70,10 @@ export async function findDuplicateGroups(
       thumbnailSrc: group[0].thumbUrl || '',
       fileNames: group.map((image) => image.name),
       filePaths: group.map((image) => image.filePath),
-      fileCount: group.length
+      fileCount: group.length,
+      size: group[0].size,
+      width: group[0].width,
+      height: group[0].height
     }));
   return { groups, hashedFileCount: candidates.length };
 }

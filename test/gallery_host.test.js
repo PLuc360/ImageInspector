@@ -107,7 +107,7 @@ test('duplicate search groups identical files and reports its progress', async (
   ]);
   assert.deepEqual(messages[3].group.fileNames, ['a.png', 'b.png', 'c.png', 'd.png']);
   assert.match(messages[3].group.thumbnailSrc, /^data:image\/webp/);
-  assert.deepEqual([messages[4].total, messages[4].status], [4, '1 groups found (4 files).']);
+  assert.deepEqual([messages[4].total, messages[4].status], [4, '1 group, 4 files']);
 });
 
 test('files added, modified and removed in the folder update the gallery', async () => {

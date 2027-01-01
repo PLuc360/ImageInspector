@@ -73,7 +73,7 @@ export class ImageFolderGalleryPanel {
     total: 0,
     label: 'Scanning files...'
   };
-  private duplicateScanStatus = 'Idle';
+  private duplicateScanStatus = 'Not scanned';
   private duplicateGroups: DuplicateGroupMessage[] = [];
 
   /**
@@ -767,10 +767,10 @@ export class ImageFolderGalleryPanel {
 
       const duplicateFileCount = groups.reduce((count, group) => count + group.fileCount, 0);
       const status = images.length < 2
-        ? 'Not enough images to compare.'
+        ? 'Not enough images to compare'
         : groups.length > 0
-          ? `${String(groups.length)} groups found (${String(duplicateFileCount)} files).`
-          : 'No duplicates found.';
+          ? `${String(groups.length)} ${groups.length === 1 ? 'group' : 'groups'}, ${String(duplicateFileCount)} files`
+          : 'No duplicates found';
       finish(status, hashedFileCount);
       await this.postDuplicateMessage({ type: 'duplicate-scan-complete', total: hashedFileCount, status });
     } catch (error) {

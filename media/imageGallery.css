@@ -80,6 +80,7 @@ body.vscode-high-contrast-light {
   background: var(--vscode-button-secondaryBackground);
 }
 
+.gallery-count[hidden],
 .gallery-load-progress[hidden] {
   display: none !important;
 }
@@ -115,7 +116,8 @@ body.vscode-high-contrast-light {
 
 .gallery-delete-button,
 .gallery-compare-button,
-.gallery-duplicate-button {
+.gallery-duplicate-button,
+.gallery-toolbar-button {
   min-height: var(--toolbar-control-height);
   display: inline-flex;
   align-items: center;
@@ -134,28 +136,32 @@ body.vscode-high-contrast-light {
 
 .gallery-delete-button:hover:not(:disabled),
 .gallery-compare-button:hover:not(:disabled),
-.gallery-duplicate-button:hover:not(:disabled) {
+.gallery-duplicate-button:hover:not(:disabled),
+.gallery-toolbar-button:hover:not(:disabled) {
   border-color: var(--toolbar-control-border-color);
   background: var(--toolbar-green-accent-bg-hover);
 }
 
 .gallery-delete-button:focus-visible,
 .gallery-compare-button:focus-visible,
-.gallery-duplicate-button:focus-visible {
+.gallery-duplicate-button:focus-visible,
+.gallery-toolbar-button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
 }
 
 .gallery-delete-button:disabled,
 .gallery-compare-button:disabled,
-.gallery-duplicate-button:disabled {
+.gallery-duplicate-button:disabled,
+.gallery-toolbar-button:disabled {
   opacity: 0.55;
   cursor: default;
 }
 
 .gallery-delete-button.click-halo,
 .gallery-compare-button.click-halo,
-.gallery-duplicate-button.click-halo {
+.gallery-duplicate-button.click-halo,
+.gallery-toolbar-button.click-halo {
   animation: toolbar-click-halo 240ms ease-out;
 }
 

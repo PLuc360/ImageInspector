@@ -745,7 +745,8 @@ export function buildDuplicateResultsWebview(
   }
 ): string {
   const mediaRootUri = vscode.Uri.joinPath(extensionUri, 'media');
-  const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'duplicateResults.css'));
+  const styleUris = ['imageGallery.css', 'badge.css', 'duplicateResults.css']
+    .map((fileName) => webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, fileName)).toString());
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(mediaRootUri, 'duplicateResults.js'));
   const folderName = path.basename(folderPath);
   const themeAccentRgb = options?.themeAccentRgb ?? '0,200,110';
@@ -764,42 +765,40 @@ export function buildDuplicateResultsWebview(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy}" />
   <title>Duplicate Search – ${escapeHtml(folderName)}</title>
-  <link rel="stylesheet" href="${escapeHtml(styleUri.toString())}" />
+  ${styleUris.map((uri) => `<link rel="stylesheet" href="${escapeHtml(uri)}" />`).join('\n  ')}
 </head>
 <body
   data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
   style="--toolbar-green-accent-rgb: ${escapeHtml(themeAccentRgb)};"
 >
-  <header class="duplicate-header" aria-label="Duplicate search toolbar">
-    <div class="duplicate-header-title-wrap">
-      <h1 class="duplicate-header-title">Duplicate Search</h1>
-      <p id="duplicate-search-status" class="duplicate-search-status">Idle</p>
+  <header class="gallery-header" aria-label="Duplicate search toolbar">
+    <div class="gallery-summary">
+      <div id="duplicate-search-status" class="gallery-count" aria-live="polite">Not scanned</div>
+      <div id="duplicate-search-progress" class="gallery-load-progress" hidden aria-live="polite">
+        <span id="duplicate-search-progress-label" class="gallery-load-progress-label">Scanning files... 0%</span>
+        <div id="duplicate-search-progress-track" class="gallery-load-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Duplicate search progress">
+          <div id="duplicate-search-progress-bar" class="gallery-load-progress-bar" style="width:0%"></div>
+        </div>
+      </div>
     </div>
-    <div class="duplicate-header-actions">
-      <button id="duplicate-nav-prev-button" class="duplicate-nav-button" type="button" aria-label="Focus previous duplicate image" title="Focus previous duplicate image" disabled>
-        <span aria-hidden="true">◀</span>
+    <div class="gallery-toolbar-actions">
+      <button id="duplicate-search-run-button" class="gallery-toolbar-button" type="button" aria-label="Search duplicates" title="Search duplicates">
+        <span aria-hidden="true">⟳</span>
+        <span>Scan</span>
       </button>
-      <span id="duplicate-nav-position" class="duplicate-nav-position" aria-live="polite">-- / --</span>
-      <button id="duplicate-nav-next-button" class="duplicate-nav-button" type="button" aria-label="Focus next duplicate image" title="Focus next duplicate image" disabled>
-        <span aria-hidden="true">▶</span>
-      </button>
-      <button id="duplicate-search-run-button" class="duplicate-run-button" type="button" aria-label="Search duplicates" title="Search duplicates">
-        <span class="duplicate-run-button-icon" aria-hidden="true">⟳</span>
-        <span class="duplicate-run-button-label">Scan</span>
-      </button>
+      <div class="duplicate-nav" role="group" aria-label="Files of the selected group">
+        <button id="duplicate-nav-prev-button" class="gallery-toolbar-button" type="button" aria-label="Show the previous file of the group" title="Show the previous file of the group" disabled>
+          <span aria-hidden="true">◀</span>
+        </button>
+        <span id="duplicate-nav-position" class="duplicate-nav-position" aria-live="polite">-- / --</span>
+        <button id="duplicate-nav-next-button" class="gallery-toolbar-button" type="button" aria-label="Show the next file of the group" title="Show the next file of the group" disabled>
+          <span aria-hidden="true">▶</span>
+        </button>
+      </div>
     </div>
   </header>
 
-  <section id="duplicate-search-progress" class="duplicate-search-progress" hidden aria-live="polite">
-    <span id="duplicate-search-progress-label" class="duplicate-search-progress-label">Scanning files... 0%</span>
-    <div class="duplicate-search-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Duplicate search progress">
-      <div id="duplicate-search-progress-bar" class="duplicate-search-progress-bar" style="width:0%"></div>
-    </div>
-  </section>
-
-  <main id="duplicate-groups-list" class="duplicate-groups-list" role="list" aria-label="Duplicate groups">
-    <p class="duplicate-groups-empty">No duplicate scan started.</p>
-  </main>
+  <main id="duplicate-groups-list" class="duplicate-groups-list" role="list" aria-label="Duplicate groups"></main>
 
   <script src="${escapeHtml(scriptUri.toString())}" nonce="${nonce}"></script>
 </body>

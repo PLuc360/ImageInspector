@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Double-clicking in fit mode now shows the clicked point at 100%.
 - The color picker loupe now shows real image pixels, all the same size, with a grid and a frame around the picked one.
 - The color picker loupe now always magnifies, even on a zoomed image: the default of `imageInspector.pipetteLoupeZoomAtMaxImageZoom` is now 2. When the image pixels are already very large, the picked one is framed on the image instead.
+- The duplicate search panel now has the same look as the gallery: toolbar, buttons, progress, selection and information badges. Each group also shows its type, size and dimensions.
 
 ### Fixed
 - Pinching on a touchpad now zooms, and small touchpad movements no longer count as full zoom steps.
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Ctrl+F` and typing in a toolbar list no longer switch to fit mode.
 - The color picker loupe is now updated when zooming or scrolling without moving the pointer.
 - Clicking outside the image with the color picker no longer copies the color of its edge.
+- Reopening the duplicate search panel after a scan without duplicates no longer says that no scan was started.
 
 ## [1.23.0] - 2027-01-01
 ### Added

@@ -26,6 +26,7 @@ const workDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'image-inspector-web
 const imagePath = path.join(workDirectory, 'gallery', 'image.png');
 let extension;
 let galleryHtml;
+let duplicateHtml;
 
 /**
  * Loads a page, runs a function inside it and returns its JSON result.
@@ -100,7 +101,10 @@ before(async () => {
   fs.mkdirSync(path.dirname(imagePath));
   fs.copyFileSync(path.join(ROOT, 'assets', 'icon.png'), imagePath);
   extension = activateExtension(path.join(workDirectory, 'storage'));
-  galleryHtml = (await extension.openGallery(path.dirname(imagePath))).webview.html;
+  const galleryPanel = await extension.openGallery(path.dirname(imagePath));
+  galleryHtml = galleryPanel.webview.html;
+  await galleryPanel.receive({ type: 'open-duplicate-panel' });
+  duplicateHtml = extension.galleryPanel.webview.html;
 });
 
 after(async () => {
@@ -902,4 +906,59 @@ test('images hidden by a filter are deselected', options, () => {
     return document.getElementById('gallery-selection-count').textContent;
   });
   assert.equal(count, '0');
+});
+
+test('the duplicate panel describes each scan state', options, () => {
+  const states = runInPage(duplicateHtml, async ({ sleep, post }) => {
+    const read = async () => {
+      await sleep(100);
+      return [
+        document.querySelector('.gallery-empty-title')?.textContent,
+        document.getElementById('duplicate-search-status').checkVisibility(),
+        document.getElementById('duplicate-search-progress').checkVisibility()
+      ];
+    };
+    const results = [await read()];
+    post({ type: 'duplicate-scan-started', completed: 0, total: 2 });
+    results.push(await read());
+    post({ type: 'duplicate-scan-complete', total: 2, status: 'No duplicates found' });
+    results.push(await read());
+    post({ type: 'duplicate-panel-state', state: { isRunning: false, status: 'No duplicates found', groups: [] } });
+    results.push(await read());
+    post({ type: 'duplicate-scan-error', message: 'Denied' });
+    results.push(await read());
+    return results;
+  });
+  assert.deepEqual(states, [
+    ['No scan yet', true, false],
+    ['Searching for duplicates', false, true],
+    ['No duplicates found', true, false],
+    ['No duplicates found', true, false],
+    ['Scan failed', true, false]
+  ]);
+});
+
+test('a duplicate group shows its details and is highlighted when selected', options, () => {
+  const result = runInPage(duplicateHtml, async ({ sleep, post }) => {
+    document.documentElement.style.setProperty('--vscode-list-activeSelectionBackground', 'rgb(1, 2, 3)');
+    const group = { thumbnailSrc: '', fileNames: ['a.png', 'b.png'], filePaths: ['/g/a.png', '/g/b.png'], fileCount: 2 };
+    post({ type: 'duplicate-group-found', group: { ...group, size: 2048, width: 30, height: 20 } });
+    post({ type: 'duplicate-group-found', group: { ...group, filePaths: ['/g/c.png', '/g/d.png'], size: 10, width: 0, height: 0 } });
+    await sleep(100);
+    const rows = [...document.querySelectorAll('.duplicate-group-item')];
+    rows[0].click();
+    document.getAnimations().forEach((animation) => animation.finish());
+    return {
+      badges: rows.map((row) => [...row.querySelectorAll('.badge')].map((badge) => badge.textContent)),
+      background: getComputedStyle(rows[0]).backgroundColor,
+      position: document.getElementById('duplicate-nav-position').textContent,
+      message: sentMessages.at(-1)
+    };
+  });
+  assert.deepEqual(result, {
+    badges: [['2 files', 'PNG', '2.0 KB', '30×20'], ['2 files', 'PNG', '10 bytes']],
+    background: 'rgb(1, 2, 3)',
+    position: '1 / 2',
+    message: { type: 'select-duplicate-group', filePaths: ['/g/a.png', '/g/b.png'] }
+  });
 });
