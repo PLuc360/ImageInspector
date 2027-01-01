@@ -224,6 +224,13 @@ test('the crop selection is drawn, kept and applied as expected', options, async
     states.drawn = drag([60, 60], [160, 140]);
     states.moved = drag([100, 100], [110, 105]);
     states.clicked = drag([20, 20], [20, 20]);
+    const [left, top, width, height] = states.clicked;
+    states.resized = [
+      drag([left + 20, top + 2], [left + 20, top - 8]),
+      drag([left + width + 2, top + 20], [left + width + 12, top + 20]),
+      drag([left + 20, top + height - 2], [left + 20, top + height + 8]),
+      drag([left - 2, top + 20], [left - 12, top + 20])
+    ];
     press(document.body, 'ArrowRight');
     states.navigation = sentMessages.length;
     const zoomBefore = getDisplayedZoom();
@@ -231,7 +238,8 @@ test('the crop selection is drawn, kept and applied as expected', options, async
       .dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }));
     states.zoomed = getDisplayedZoom() > zoomBefore;
     setZoom(1);
-    setCropMode(false);
+    document.getElementById('crop-auto').click();
+    states.cancelled = [cropMode, sentMessages.length];
     setCropMode(true, { left: 10, top: 10, width: 20, height: 20 });
     states.edge = drag([250, 255], [255.5, 255.5]);
 
@@ -252,6 +260,9 @@ test('the crop selection is drawn, kept and applied as expected', options, async
     untouched: [false, 0],
     moved: [drawn[0] + 10, drawn[1] + 5, drawn[2], drawn[3]],
     clicked: others.moved,
+    resized: [[0, -10, 0, 10], [0, -10, 10, 10], [0, -10, 10, 20], [-10, -10, 20, 20]]
+      .map((change) => change.map((delta, index) => others.moved[index] + delta)),
+    cancelled: [false, 0],
     navigation: 0,
     zoomed: true,
     cropped: [edge[2], edge[3]],

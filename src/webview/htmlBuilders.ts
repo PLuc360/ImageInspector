@@ -313,7 +313,7 @@ export function buildCustomEditorWebview(
           <button id="crop-auto" type="button" title="Crop image" aria-label="Crop image" aria-pressed="false">
             <span class="icon" aria-hidden="true">✂</span>
           </button>
-          <button id="crop-apply" type="button" class="is-hidden" title="Apply crop" aria-label="Apply crop">
+          <button id="crop-apply" type="button" class="is-hidden" title="Apply crop (Enter)" aria-label="Apply crop">
             <span class="icon" aria-hidden="true">✓</span>
           </button>
           <input id="crop-sensitivity" class="is-hidden" type="range" min="0" max="64" step="1" value="${String(autoCropSensitivity)}" title="Border detection sensitivity" aria-label="Border detection sensitivity">
@@ -487,6 +487,10 @@ export function buildCustomEditorWebview(
         <div id="crop-selection-coordinate-ne" class="crop-selection-coordinate corner-ne"></div>
         <div id="crop-selection-coordinate-se" class="crop-selection-coordinate corner-se"></div>
         <div id="crop-selection-coordinate-sw" class="crop-selection-coordinate corner-sw"></div>
+        <div class="crop-selection-edge edge-n" data-crop-handle="n"></div>
+        <div class="crop-selection-edge edge-e" data-crop-handle="e"></div>
+        <div class="crop-selection-edge edge-s" data-crop-handle="s"></div>
+        <div class="crop-selection-edge edge-w" data-crop-handle="w"></div>
         <div class="crop-selection-handle handle-nw" data-crop-handle="nw"></div>
         <div class="crop-selection-handle handle-ne" data-crop-handle="ne"></div>
         <div class="crop-selection-handle handle-se" data-crop-handle="se"></div>

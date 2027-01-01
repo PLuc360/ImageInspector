@@ -1062,6 +1062,43 @@ th {
   transform: none;
 }
 
+/* Invisible strips along the edges, thinner inside small selections so that they can still be moved. */
+.crop-selection-edge {
+  position: absolute;
+}
+
+.crop-selection-edge.edge-n,
+.crop-selection-edge.edge-s {
+  left: 0;
+  right: 0;
+  height: calc(6px + min(6px, 25%));
+  cursor: ns-resize;
+}
+
+.crop-selection-edge.edge-e,
+.crop-selection-edge.edge-w {
+  top: 0;
+  bottom: 0;
+  width: calc(6px + min(6px, 25%));
+  cursor: ew-resize;
+}
+
+.crop-selection-edge.edge-n {
+  top: -6px;
+}
+
+.crop-selection-edge.edge-e {
+  right: -6px;
+}
+
+.crop-selection-edge.edge-s {
+  bottom: -6px;
+}
+
+.crop-selection-edge.edge-w {
+  left: -6px;
+}
+
 .crop-selection-handle {
   position: absolute;
   width: 10px;

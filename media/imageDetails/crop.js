@@ -644,8 +644,9 @@ function beginCropBoxInteraction(event, handle) {
   cropInteractionStartBounds = cloneCropBounds(cropDraftBounds);
   cropInteractionStartClientX = event.clientX;
   cropInteractionStartClientY = event.clientY;
-  cropInteractionCaptureElement = cropSelectionBox;
-  cropSelectionBox.setPointerCapture(event.pointerId);
+  // The capturing element sets the cursor, so the pressed handle keeps its own while dragging.
+  cropInteractionCaptureElement = event.target;
+  event.target.setPointerCapture(event.pointerId);
   renderCropSelectionBox();
   stopEvent(event);
 }
