@@ -1,30 +1,47 @@
 /**
- * Detection of identical files among gallery images.
+ * Detection of identical files and similar images in a gallery.
  */
 import * as fs from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { processWithConcurrencyLimit } from './concurrency';
 import type { GalleryImageMeta } from './galleryCache';
 import { compareFileNames, getFileVersionInfo } from './imageFiles';
+import { computeImageSignature, groupSimilarImages, type ImageSignature } from './similarImages';
 
-export interface DuplicateGroup {
+const HASH_CONCURRENCY = 4;
+const SIGNATURE_CONCURRENCY = 8;
+
+/** File of a group, as it was when compared. */
+export interface DuplicateFile {
+  name: string;
+  path: string;
+  /** Empty for the files that look exactly like the first one. */
   thumbnailSrc: string;
-  fileNames: string[];
-  filePaths: string[];
-  /** File that stays when the copies are deleted. */
-  keptPath: string;
-  /** Size of each file in bytes. */
   size: number;
+  mtimeMs: number;
   width: number;
   height: number;
 }
 
-/** Hash of a file, valid while its size and modification date do not change. */
-export interface KnownFileHash {
+export interface DuplicateGroup {
+  files: DuplicateFile[];
+}
+
+/** Value computed from a file, valid while its size and modification date do not change. */
+export interface KnownFileValue<T> {
   size: number;
   mtimeMs: number;
-  hash: string;
+  value: T;
 }
+
+/** Image to compare, with its size even when its metadata is still loading. */
+interface Candidate {
+  image: GalleryImageMeta;
+  size: number;
+}
+
+/** Called with the number of processed files and the number of files to process. */
+type ProgressCallback = (completed: number, total: number) => void;
 
 /**
  * Finds groups of identical files.
@@ -34,14 +51,14 @@ export interface KnownFileHash {
  * @param images Gallery images to compare.
  * @param knownHashes Hashes by file path. Reused, and completed with the new ones.
  * @param isCancelled Returns whether the scan must stop.
- * @param onProgress Called with the number of hashed files and the number of files to hash.
+ * @param onProgress Receives the progress.
  * @returns Groups sorted by file name.
  */
-export async function findDuplicateGroups(
+export async function findIdenticalGroups(
   images: readonly GalleryImageMeta[],
-  knownHashes: Map<string, KnownFileHash>,
+  knownHashes: Map<string, KnownFileValue<string>>,
   isCancelled: () => boolean,
-  onProgress: (completed: number, total: number) => void
+  onProgress: ProgressCallback
 ): Promise<DuplicateGroup[]> {
   const sizes = await Promise.all(images.map((image) => getImageFileSize(image)));
   const imagesBySize = groupBy(images, (_image, index) => sizes[index]);
@@ -50,87 +67,163 @@ export async function findDuplicateGroups(
     group.length > 1 ? group.map((image) => ({ image, size })) : []
   ));
 
-  const isKnown = ({ image, size }: { image: GalleryImageMeta; size: number }): boolean => {
-    const known = knownHashes.get(image.filePath);
+  const hashedCandidates = await resolveKnownValues(
+    candidates,
+    knownHashes,
+    HASH_CONCURRENCY,
+    async ({ filePath }) => createHash('sha1').update(await fs.readFile(filePath)).digest('hex'),
+    isCancelled,
+    onProgress
+  );
+  const candidatesByHash = groupBy(hashedCandidates, ({ image }) => knownHashes.get(image.filePath)?.value);
+  return sortGroups(Array.from(candidatesByHash.values())
+    .filter((group) => group.length > 1)
+    .map((group) => ({
+      files: group.map((candidate, index) => createFile(candidate, index === 0))
+    })));
+}
+
+/**
+ * Finds groups of images that look the same.
+ *
+ * @param images Gallery images to compare. Those without a thumbnail are ignored.
+ * @param knownSignatures Signatures by file path. Reused, and completed with the new ones.
+ * @param isCancelled Returns whether the scan must stop.
+ * @param onProgress Receives the progress.
+ * @returns Groups sorted by file name.
+ */
+export async function findSimilarGroups(
+  images: readonly GalleryImageMeta[],
+  knownSignatures: Map<string, KnownFileValue<ImageSignature>>,
+  isCancelled: () => boolean,
+  onProgress: ProgressCallback
+): Promise<DuplicateGroup[]> {
+  const candidates = await resolveKnownValues(
+    images.filter((image) => image.thumbUrl).map((image) => ({ image, size: image.size })),
+    knownSignatures,
+    SIGNATURE_CONCURRENCY,
+    ({ thumbUrl }) => computeImageSignature(thumbUrl ?? ''),
+    isCancelled,
+    onProgress
+  );
+  if (isCancelled()) {
+    return [];
+  }
+
+  const signedCandidates = candidates.flatMap((candidate) => {
+    const signature = knownSignatures.get(candidate.image.filePath)?.value;
+    return signature ? [{ ...candidate, signature }] : [];
+  });
+  // Groups are formed around their likely original: the largest image, then the oldest one.
+  signedCandidates.sort((left, right) => (
+    right.image.width * right.image.height - left.image.width * left.image.height
+    || right.size - left.size
+    || left.image.mtimeMs - right.image.mtimeMs
+    || left.image.name.length - right.image.name.length
+  ));
+  const groups = await groupSimilarImages(signedCandidates, ({ signature }) => signature, isCancelled);
+  return sortGroups(groups.map((group) => ({
+    files: group
+      .map((candidate) => createFile(candidate, true))
+      .sort((left, right) => compareFileNames(left.name, right.name))
+  })));
+}
+
+/**
+ * Lists the selected files of a group that can be deleted: those that did not change since the scan.
+ *
+ * Unless the whole group is selected, one of the other files must also be unchanged, so a copy always remains.
+ *
+ * @param group Duplicate group.
+ * @param selectedPaths Files to delete, in any group.
+ * @returns Paths of the files that can be deleted.
+ */
+export async function findDeletableFiles(group: DuplicateGroup, selectedPaths: ReadonlySet<string>): Promise<string[]> {
+  const unchangedPaths: string[] = [];
+  for (const { path: filePath, size, mtimeMs } of group.files) {
+    const version = await getFileVersionInfo(filePath).catch(() => undefined);
+    if (version?.sizeBytes === size && version.mtimeMs === mtimeMs) {
+      unchangedPaths.push(filePath);
+    }
+  }
+  const deletablePaths = unchangedPaths.filter((filePath) => selectedPaths.has(filePath));
+  return isFullySelected(group, selectedPaths) || deletablePaths.length < unchangedPaths.length ? deletablePaths : [];
+}
+
+/**
+ * Returns whether deleting the selection would leave no file of a group.
+ *
+ * @param group Duplicate group.
+ * @param selectedPaths Selected files, in any group.
+ * @returns True when every file is selected.
+ */
+export function isFullySelected(group: DuplicateGroup, selectedPaths: ReadonlySet<string>): boolean {
+  return group.files.every((file) => selectedPaths.has(file.path));
+}
+
+/**
+ * Computes the missing or outdated values of some files.
+ *
+ * @param candidates Files that need a value.
+ * @param knownValues Values by file path, completed with the new ones.
+ * @param concurrency Maximum number of parallel computations.
+ * @param compute Computes the value of one image.
+ * @param isCancelled Returns whether the work must stop.
+ * @param onProgress Receives the progress.
+ * @returns Files with a current value: unreadable ones are left out.
+ */
+async function resolveKnownValues<T>(
+  candidates: readonly Candidate[],
+  knownValues: Map<string, KnownFileValue<T>>,
+  concurrency: number,
+  compute: (image: GalleryImageMeta) => Promise<T>,
+  isCancelled: () => boolean,
+  onProgress: ProgressCallback
+): Promise<Candidate[]> {
+  const isKnown = ({ image, size }: Candidate): boolean => {
+    const known = knownValues.get(image.filePath);
     return known?.size === size && known.mtimeMs === image.mtimeMs;
   };
   const unknownCandidates = candidates.filter((candidate) => !isKnown(candidate));
   let completed = 0;
-  await processWithConcurrencyLimit(unknownCandidates, 4, async ({ image, size }) => {
+  await processWithConcurrencyLimit(unknownCandidates, concurrency, async ({ image, size }) => {
     if (isCancelled()) {
       return;
     }
 
     try {
-      const hash = createHash('sha1').update(await fs.readFile(image.filePath)).digest('hex');
-      knownHashes.set(image.filePath, { size, mtimeMs: image.mtimeMs, hash });
+      knownValues.set(image.filePath, { size, mtimeMs: image.mtimeMs, value: await compute(image) });
     } catch {
       // Ignore unreadable files and continue the scan.
-      knownHashes.delete(image.filePath);
+      knownValues.delete(image.filePath);
     }
 
     completed += 1;
     onProgress(completed, unknownCandidates.length);
   });
-
-  const candidatesByHash = groupBy(candidates.filter(isKnown), ({ image }) => knownHashes.get(image.filePath)?.hash);
-  return Array.from(candidatesByHash.values())
-    .filter((group) => group.length > 1)
-    .sort((left, right) => compareFileNames(left[0].image.name, right[0].image.name))
-    .map((group) => {
-      const groupImages = group.map(({ image }) => image);
-      return {
-        thumbnailSrc: groupImages[0].thumbUrl || '',
-        fileNames: groupImages.map((image) => image.name),
-        filePaths: groupImages.map((image) => image.filePath),
-        keptPath: findLikelyOriginal(groupImages).filePath,
-        size: group[0].size,
-        width: groupImages[0].width,
-        height: groupImages[0].height
-      };
-    });
+  return candidates.filter(isKnown);
 }
 
 /**
- * Lists the copies that are still identical to the kept file of their group.
+ * Describes a file for the duplicate panel.
  *
- * Files modified since the scan no longer match their known hash, and are left out.
- *
- * @param group Duplicate group.
- * @param knownHashes Hashes by file path.
- * @returns Paths of the copies that can be deleted.
+ * @param candidate Compared image.
+ * @param hasThumbnail Whether the panel needs its thumbnail.
+ * @returns File description.
  */
-export async function findDeletableCopies(
-  group: DuplicateGroup,
-  knownHashes: ReadonlyMap<string, KnownFileHash>
-): Promise<string[]> {
-  const getCurrentHash = async (filePath: string): Promise<string | undefined> => {
-    const known = knownHashes.get(filePath);
-    const version = await getFileVersionInfo(filePath).catch(() => undefined);
-    return known && version?.sizeBytes === known.size && version.mtimeMs === known.mtimeMs ? known.hash : undefined;
-  };
-
-  const keptHash = await getCurrentHash(group.keptPath);
-  const deletablePaths: string[] = [];
-  for (const filePath of group.filePaths) {
-    if (filePath !== group.keptPath && keptHash !== undefined && await getCurrentHash(filePath) === keptHash) {
-      deletablePaths.push(filePath);
-    }
-  }
-  return deletablePaths;
+function createFile({ image, size }: Candidate, hasThumbnail: boolean): DuplicateFile {
+  const { name, filePath, thumbUrl, mtimeMs, width, height } = image;
+  return { name, path: filePath, thumbnailSrc: hasThumbnail ? thumbUrl ?? '' : '', size, mtimeMs, width, height };
 }
 
 /**
- * Finds the file that is most likely the original: the oldest one, then the one with the shortest
- * name, because copies often keep the date and get a longer name.
+ * Sorts groups by the name of their first file.
  *
- * @param images Identical images.
- * @returns Image to keep.
+ * @param groups Groups to sort.
+ * @returns Same array, sorted.
  */
-function findLikelyOriginal(images: readonly GalleryImageMeta[]): GalleryImageMeta {
-  return images.reduce((best, image) => (
-    (image.mtimeMs - best.mtimeMs || image.name.length - best.name.length) < 0 ? image : best
-  ));
+function sortGroups(groups: DuplicateGroup[]): DuplicateGroup[] {
+  return groups.sort((left, right) => compareFileNames(left.files[0].name, right.files[0].name));
 }
 
 /**

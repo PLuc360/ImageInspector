@@ -909,11 +909,11 @@ test('images hidden by a filter are deselected', options, () => {
 });
 
 /** @returns {object} State message of the duplicate panel, with groups given as lists of names. */
-function duplicateState(phase, groupNames = [], status = '') {
+function duplicateState(phase, groupNames = [], mode = 'identical') {
   return {
-    type: 'duplicate-panel-state', phase, status, progress: { completed: 1, total: 2 }, errorMessage: 'Denied',
+    type: 'duplicate-panel-state', mode, phase, status: '', progress: { completed: 1, total: 2 }, errorMessage: 'Denied',
     groups: groupNames.map((names) => ({
-      thumbnailSrc: '', fileNames: names, filePaths: names.map((name) => `/g/${name}`), keptPath: `/g/${names[0]}`, size: 2048, width: 30, height: 20
+      files: names.map((name) => ({ name, path: `/g/${name}`, thumbnailSrc: '', size: 2048, mtimeMs: 1, width: 30, height: 20 }))
     }))
   };
 }
@@ -944,7 +944,7 @@ test('the duplicate panel describes each scan state', options, () => {
   ]);
 });
 
-test('a duplicate group can be selected, cleaned and given another file to keep', options, () => {
+test('duplicate files are selected and deleted one by one or for all groups', options, () => {
   const state = duplicateState('complete', [['a.png', 'b.png', 'c.png'], ['d.png', 'e.png']]);
   const result = runInPage(duplicateHtml, `async ({ sleep, post }) => {
     document.documentElement.style.setProperty('--vscode-list-activeSelectionBackground', 'rgb(1, 2, 3)');
@@ -952,44 +952,175 @@ test('a duplicate group can be selected, cleaned and given another file to keep'
     await sleep(100);
     const start = sentMessages.length;
     const rows = [...document.querySelectorAll('.duplicate-group-item')];
+    const [files, otherFiles] = rows.map((row) => row.querySelectorAll('.duplicate-file'));
+    const deleteButtons = ['.duplicate-group-delete', '#duplicate-delete-all-button'].map((selector) => document.querySelector(selector));
+    const read = () => [document.querySelectorAll('.is-selected').length, ...deleteButtons.map((button) => button.disabled)];
+    const initialState = read();
     rows[0].click();
     document.getAnimations().forEach((animation) => animation.finish());
     const background = getComputedStyle(rows[0]).backgroundColor;
     document.getElementById('duplicate-nav-next-button').click();
-    rows[0].querySelectorAll('.duplicate-file')[2].click();
-    rows[0].querySelector('.duplicate-group-delete').click();
-    document.getElementById('duplicate-delete-all-button').click();
+    files[1].click();
+    files[2].click();
+    files[1].click();
+    otherFiles[0].click();
+    otherFiles[1].click();
+    deleteButtons.forEach((button) => button.click());
     return {
-      background,
+      initialState, background,
       badges: [...rows[1].querySelectorAll('.badge')].map((badge) => badge.textContent),
-      kept: [...document.querySelectorAll('.is-kept')].map((button) => button.textContent),
-      position: document.getElementById('duplicate-nav-position').textContent,
-      copyCount: document.getElementById('duplicate-copy-count').textContent,
+      selected: [...document.querySelectorAll('.is-selected')].map((button) => button.textContent),
+      fullySelected: rows.map((row) => row.classList.contains('is-fully-selected')),
+      status: document.getElementById('duplicate-search-status').textContent,
       messages: sentMessages.slice(start)
     };
   }`);
+  const select = (focusedName, ...names) => (
+    { type: 'select-duplicate-files', filePaths: names.map((name) => `/g/${name}`), focusedPath: `/g/${focusedName}` }
+  );
   assert.deepEqual(result, {
+    initialState: [0, true, true],
     background: 'rgb(1, 2, 3)',
     badges: ['2 files', 'PNG', '2.0 KB', '30×20'],
-    kept: ['c.png', 'd.png'],
-    position: '3 / 3',
-    copyCount: '3',
+    selected: ['c.png', 'd.png', 'e.png'],
+    fullySelected: [false, true],
+    status: ', 3 selected (6.0 KB)',
     messages: [
-      { type: 'select-duplicate-group', keptPath: '/g/a.png', focusedPath: '/g/a.png' },
-      { type: 'select-duplicate-group', keptPath: '/g/a.png', focusedPath: '/g/b.png' },
-      { type: 'keep-duplicate', filePath: '/g/c.png' },
-      { type: 'select-duplicate-group', keptPath: '/g/c.png', focusedPath: '/g/c.png' },
-      { type: 'delete-duplicates', keptPath: '/g/c.png' },
-      { type: 'delete-duplicates' }
+      select('a.png'), select('b.png'), select('b.png', 'b.png'), select('c.png', 'b.png', 'c.png'), select('b.png', 'c.png'),
+      select('d.png', 'd.png'), select('e.png', 'd.png', 'e.png'),
+      { type: 'delete-duplicates', filePaths: ['/g/c.png'] },
+      { type: 'delete-duplicates', filePaths: ['/g/c.png', '/g/d.png', '/g/e.png'] }
     ]
   });
+});
+
+test('filters select files in every duplicate group', options, () => {
+  const state = duplicateState('complete', [['big.png', 'copy (1).jpg', 'old.webp'], ['copy a.png', 'copy b.png']], 'similar');
+  const [[big, copy, old], [, second]] = state.groups.map(({ files }) => files);
+  Object.assign(big, { size: 9000, width: 300, mtimeMs: 5 });
+  Object.assign(copy, { size: 500, width: 200, mtimeMs: 9 });
+  Object.assign(old, { size: 800, width: 100, mtimeMs: 2 });
+  // The second group only differs by its dates, and its first file is the original.
+  second.mtimeMs = 8;
+  const result = runInPage(duplicateHtml, `async ({ sleep, post }) => {
+    const state = ${JSON.stringify(state)};
+    post(state);
+    await sleep(100);
+    const filter = document.getElementById('duplicate-selection-filter');
+    const nameFilter = document.getElementById('duplicate-name-filter');
+    const read = () => [...document.querySelectorAll('.is-selected .duplicate-file-name')].map((label) => label.textContent).join();
+    const results = {};
+    for (const label of ['The smallest file', 'The largest file', 'The smallest dimensions', 'The newest', 'All except the largest dimensions', 'All except the oldest', 'Nothing']) {
+      filter.value = [...filter.options].find((option) => option.text === label).value;
+      filter.dispatchEvent(new Event('change'));
+      results[label] = read();
+    }
+    for (const text of ['COPY', '.webp', '']) {
+      nameFilter.value = text;
+      nameFilter.dispatchEvent(new Event('input'));
+      results['name: ' + text] = read();
+    }
+    nameFilter.value = 'copy';
+    nameFilter.dispatchEvent(new Event('input'));
+    // The list is refreshed without one of the selected files.
+    state.groups[0].files.splice(1, 1);
+    post(state);
+    await sleep(100);
+    results.refreshed = read();
+    post({ ...state, phase: 'running', groups: [] });
+    post(state);
+    await sleep(100);
+    results.scannedAgain = read();
+    return [results, filter.value, nameFilter.value];
+  }`);
+  assert.deepEqual(result, [{
+    'The smallest file': 'copy (1).jpg,copy b.png',
+    'The largest file': 'big.png,copy b.png',
+    'The smallest dimensions': 'old.webp,copy b.png',
+    'The newest': 'copy (1).jpg,copy b.png',
+    'All except the largest dimensions': 'copy (1).jpg,old.webp,copy b.png',
+    'All except the oldest': 'big.png,copy (1).jpg,copy b.png',
+    Nothing: '',
+    'name: COPY': 'copy (1).jpg,copy b.png',
+    'name: .webp': 'old.webp',
+    'name: ': '',
+    refreshed: 'copy b.png',
+    scannedAgain: ''
+  }, '', '']);
+});
+
+test('similar images show the details of each file', options, () => {
+  const states = ['identical', 'similar'].map((mode) => duplicateState('complete', [['a.png', 'b.jpg']], mode));
+  const result = runInPage(duplicateHtml, `async ({ sleep, post, press }) => {
+    const results = [];
+    const select = document.getElementById('duplicate-mode');
+    for (const state of ${JSON.stringify(states)}) {
+      post(state);
+      await sleep(100);
+      results.push([
+        select.value,
+        document.querySelectorAll('#duplicate-selection-filter option').length,
+        document.querySelectorAll('.duplicate-group-item img').length,
+        [...document.querySelectorAll('.duplicate-group-item .badge')].map((badge) => badge.textContent).join()
+      ]);
+    }
+    press(select, 'ArrowDown');
+    results.push(document.querySelectorAll('.is-active').length);
+    select.value = 'identical';
+    select.dispatchEvent(new Event('change'));
+    return [...results, sentMessages.at(-1)];
+  }`);
+  assert.deepEqual(result, [
+    ['identical', 10, 1, '2 files,PNG,2.0 KB,30×20'],
+    ['similar', 18, 2, 'PNG,2.0 KB,30×20,JPG,2.0 KB,30×20'],
+    0,
+    { type: 'set-duplicate-mode', mode: 'identical' }
+  ]);
+});
+
+test('the best image is compared with each similar one in turn', options, () => {
+  const names = [['a.png', 'b.png', 'c.png'], ['d.png', 'e.png']];
+  const states = ['identical', 'similar'].map((mode) => duplicateState('complete', names, mode));
+  const result = runInPage(duplicateHtml, `async ({ sleep, post }) => {
+    const buttons = () => [...document.querySelectorAll('.duplicate-group-compare')];
+    const states = ${JSON.stringify(states)};
+    post(states[0]);
+    await sleep(100);
+    const identicalCount = buttons().length;
+    post(states[1]);
+    await sleep(100);
+    const compared = () => {
+      const { type, filePaths } = sentMessages.at(-1);
+      return [type, ...filePaths].join(' ');
+    };
+    const compare = (index) => {
+      buttons()[index].click();
+      return compared();
+    };
+    const results = [identicalCount, compare(0), compare(0), compare(0), compare(1), compare(1)];
+    // A file chosen by the user is compared first.
+    document.querySelector('.duplicate-group-item').click();
+    document.getElementById('duplicate-nav-prev-button').click();
+    results.push(compare(0), document.getElementById('duplicate-nav-position').textContent);
+    return results;
+  }`);
+  assert.deepEqual(result, [
+    0,
+    'compare-duplicates /g/a.png /g/b.png',
+    'compare-duplicates /g/a.png /g/c.png',
+    'compare-duplicates /g/a.png /g/b.png',
+    'compare-duplicates /g/d.png /g/e.png',
+    'compare-duplicates /g/d.png /g/e.png',
+    'compare-duplicates /g/a.png /g/c.png',
+    '3 / 3'
+  ]);
 });
 
 test('the arrow keys move between duplicate groups, even after one is removed', options, () => {
   const names = [['a.png', 'b.png'], ['c.png', 'd.png'], ['e.png', 'f.png']];
   const [before, after] = [names, [names[0], names[2]]].map((list) => duplicateState('complete', list));
   const result = runInPage(duplicateHtml, `async ({ sleep, post, press }) => {
-    const active = () => document.querySelector('.duplicate-group-item.is-active .is-kept')?.textContent ?? '';
+    const active = () => document.querySelector('.duplicate-group-item.is-active .duplicate-file')?.textContent ?? '';
     const results = [];
     const pressAll = (...keys) => keys.forEach((key) => {
       press(document.activeElement, key);
@@ -1000,17 +1131,17 @@ test('the arrow keys move between duplicate groups, even after one is removed', 
     pressAll('ArrowDown', 'ArrowUp', 'ArrowDown');
     post(${JSON.stringify(after)});
     await sleep(100);
-    results.push(active(), document.activeElement.querySelector('.is-kept').textContent);
+    results.push(active(), document.activeElement.querySelector('.duplicate-file').textContent);
     pressAll('ArrowDown', 'ArrowDown', 'ArrowUp');
     return results;
   }`);
   assert.deepEqual(result, ['a.png', 'a.png', 'c.png', '', 'e.png', 'e.png', 'e.png', 'a.png']);
 });
 
-test('the gallery selects the visible copies of a duplicate group, never the kept file', options, () => {
+test('the gallery applies the selection of a duplicate group to the visible images', options, () => {
   const result = runInPage(galleryHtml, async ({ sleep, post, image, search }) => {
     const selected = () => [...document.querySelectorAll('.gallery-item.is-selected')].map((item) => item.dataset.name);
-    const group = { type: 'select-duplicate-group', filePaths: ['/g/a.png', '/g/ab.png', '/g/c.png'], keptPath: '/g/a.png', focusedPath: '/g/a.png' };
+    const group = { type: 'select-duplicate-files', filePaths: ['/g/ab.png', '/g/c.png'], focusedPath: '/g/a.png' };
     post({ type: 'gallery-data', images: ['a.png', 'ab.png', 'c.png', 'd.png'].map((name) => image(name, 50)) });
     await sleep(200);
     post(group);

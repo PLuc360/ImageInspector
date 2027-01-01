@@ -620,14 +620,13 @@
   }
 
   /**
-   * Selects the copies of a duplicate group, never the file to keep, and scrolls to one of its files.
-   * @param {{ filePaths: string[]; keptPath: string; focusedPath: string }} group Duplicate group.
+   * Applies the selection of a duplicate group, and scrolls to one of its files.
+   * @param {{ filePaths: string[]; focusedPath?: string }} message Selected files, and file to show if any.
    */
-  function selectDuplicateCopies({ filePaths, keptPath, focusedPath }) {
-    const copyPaths = new Set(filePaths);
-    copyPaths.delete(keptPath);
+  function selectDuplicateFiles({ filePaths, focusedPath }) {
+    const selectedPaths = new Set(filePaths);
     // Images hidden by the filters are never selected.
-    selectedIndexes = currentRenderedOrderIndexes.filter((index) => copyPaths.has(galleryImages[index]?.filePath));
+    selectedIndexes = currentRenderedOrderIndexes.filter((index) => selectedPaths.has(galleryImages[index]?.filePath));
     selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
     syncSelectionClasses();
     localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
@@ -2336,8 +2335,8 @@
         updateGalleryLoadingProgress(msg);
       }
     }
-    if (msg.type === 'select-duplicate-group') {
-      selectDuplicateCopies(msg);
+    if (msg.type === 'select-duplicate-files') {
+      selectDuplicateFiles(msg);
     }
     if (msg.type === 'trigger-delete-selected') {
       deleteCurrentSelection();

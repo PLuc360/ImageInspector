@@ -611,6 +611,13 @@ export class ImageFolderGalleryPanel {
       folderPath: folderUri.fsPath,
       getImages: () => this.imageFiles,
       postMessage: (message) => void this.panel.webview.postMessage(message),
+      // Opened over the gallery, so the duplicate list stays visible.
+      openComparison: (leftPath, rightPath) => void provider.openComparisonForImages(
+        vscode.Uri.file(leftPath),
+        vscode.Uri.file(rightPath),
+        'side-by-side',
+        this.panel.viewColumn
+      ),
       deleteImages: (images) => this.deleteHostImages(images)
     }, context.extensionUri);
     const folderName = path.basename(folderUri.fsPath);

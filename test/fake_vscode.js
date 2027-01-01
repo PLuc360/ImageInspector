@@ -119,9 +119,13 @@ function activateExtension(storageDirectory) {
       }
     },
     commands: {
-      executeCommand: async (name, uri) => {
+      executeCommand: async (name, uri, _viewType, viewColumn) => {
         if (name === 'vscode.openWith') {
-          state.openedPanels.push(await state.openImage(uri.fsPath));
+          // Like VS Code, a file already open keeps its tab.
+          const openPanel = state.openedPanels.find((panel) => panel.documentPath === uri.fsPath && !panel.disposed);
+          const panel = openPanel ?? await state.openImage(uri.fsPath);
+          Object.assign(panel, { documentPath: uri.fsPath, viewColumn });
+          state.openedPanels.push(panel);
         }
       },
       registerCommand: (name, callback) => {

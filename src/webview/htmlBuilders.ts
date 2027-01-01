@@ -27,6 +27,7 @@ const IMAGE_DETAILS_SCRIPTS = [
 ];
 
 /** Trash icon of the gallery and duplicate panels. */
+const SIDE_BY_SIDE_ICON = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle"><rect x="2.5" y="4" width="6.5" height="11" rx="1.4" stroke="currentColor" stroke-width="1.4"/><rect x="11" y="4" width="6.5" height="11" rx="1.4" stroke="currentColor" stroke-width="1.4"/><path d="M10 5.2v8.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="1.8 1.8"/><path d="M9.2 2.7l.65 1.35 1.5.18-1.1 1.02.3 1.47-1.35-.72-1.35.72.3-1.47-1.1-1.02 1.5-.18.65-1.35z" fill="currentColor"/></svg>';
 const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 3.5h6l.55 1.5H17a.75.75 0 0 1 0 1.5h-.7l-.62 8.03A2 2 0 0 1 13.69 16H6.31a2 2 0 0 1-1.99-1.47L3.7 6.5H3a.75.75 0 0 1 0-1.5h3.45L7 3.5zM8 3.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 8v4.5M12 8v4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
 /**
@@ -667,12 +668,7 @@ export function buildFolderGalleryWebview(
           disabled
         >
           <span class="gallery-compare-button-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
-              <rect x="2.5" y="4" width="6.5" height="11" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
-              <rect x="11" y="4" width="6.5" height="11" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
-              <path d="M10 5.2v8.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="1.8 1.8"/>
-              <path d="M9.2 2.7l.65 1.35 1.5.18-1.1 1.02.3 1.47-1.35-.72-1.35.72.3-1.47-1.1-1.02 1.5-.18.65-1.35z" fill="currentColor"/>
-            </svg>
+            ${SIDE_BY_SIDE_ICON}
           </span>
         </button>
         <button
@@ -782,13 +778,37 @@ export function buildDuplicateResultsWebview(
       </div>
     </div>
     <div class="gallery-toolbar-actions">
+      <div class="gallery-menu">
+        <span class="gallery-menu-field gallery-menu-field-select">
+          <select id="duplicate-mode" title="Images to search" aria-label="Images to search">
+            <option value="identical">Identical</option>
+            <option value="similar">Similar</option>
+          </select>
+        </span>
+      </div>
       <button id="duplicate-search-run-button" class="gallery-toolbar-button" type="button" aria-label="Search duplicates" title="Search duplicates">
         <span id="duplicate-search-run-icon" aria-hidden="true">⟳</span>
         <span id="duplicate-search-run-label">Scan</span>
       </button>
-      <button id="duplicate-delete-all-button" class="gallery-toolbar-button" type="button" aria-label="Delete all copies, keeping one file per group" title="Delete all copies, keeping one file per group" disabled>
+      <div class="gallery-menu">
+        <span class="gallery-menu-field gallery-menu-field-select">
+          <select id="duplicate-selection-filter" title="Select files in every group" aria-label="Select files in every group"></select>
+        </span>
+        <span class="gallery-menu-field gallery-menu-field-search">
+          <input
+            id="duplicate-name-filter"
+            class="gallery-menu-search-input"
+            type="search"
+            placeholder="Select names with..."
+            spellcheck="false"
+            aria-label="Select the files whose name contains this text"
+            title="Select the files whose name contains this text, such as copy, (1) or .webp. One file of each group always stays unselected."
+          />
+        </span>
+      </div>
+      <button id="duplicate-delete-all-button" class="gallery-toolbar-button" type="button" aria-label="Delete the selected files of all groups" title="Delete the selected files of all groups" disabled>
         <span class="gallery-delete-button-icon" aria-hidden="true">${TRASH_ICON}</span>
-        <span id="duplicate-copy-count" class="gallery-delete-button-count">0</span>
+        <span id="duplicate-selection-count" class="gallery-delete-button-count">0</span>
       </button>
       <div class="duplicate-nav" role="group" aria-label="Files of the selected group">
         <button id="duplicate-nav-prev-button" class="gallery-toolbar-button" type="button" aria-label="Show the previous file of the group" title="Show the previous file of the group" disabled>
@@ -804,11 +824,16 @@ export function buildDuplicateResultsWebview(
 
   <main id="duplicate-groups-list" class="duplicate-groups-list" role="list" aria-label="Duplicate groups"></main>
 
-  <template id="duplicate-delete-template">
-    <button class="gallery-toolbar-button duplicate-group-delete" type="button">
-      <span class="gallery-delete-button-icon" aria-hidden="true">${TRASH_ICON}</span>
-      <span class="gallery-delete-button-count"></span>
-    </button>
+  <template id="duplicate-actions-template">
+    <div class="duplicate-group-actions">
+      <button class="gallery-compare-button duplicate-group-compare" type="button">
+        <span class="gallery-compare-button-icon" aria-hidden="true">${SIDE_BY_SIDE_ICON}</span>
+      </button>
+      <button class="gallery-toolbar-button duplicate-group-delete" type="button">
+        <span class="gallery-delete-button-icon" aria-hidden="true">${TRASH_ICON}</span>
+        <span class="gallery-delete-button-count"></span>
+      </button>
+    </div>
   </template>
 
   <script src="${escapeHtml(scriptUri.toString())}" nonce="${nonce}"></script>

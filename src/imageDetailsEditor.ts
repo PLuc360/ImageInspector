@@ -770,22 +770,31 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
    * @param primaryImageUri Base image URI shown in the viewer.
    * @param comparisonImageUri Secondary image URI used for the comparison.
    * @param viewMode Comparison mode to activate.
+   * @param viewColumn Column to open the comparison in, the active one by default.
    */
   async openComparisonForImages(
     primaryImageUri: vscode.Uri,
     comparisonImageUri: vscode.Uri,
-    viewMode: CompareViewMode
+    viewMode: CompareViewMode,
+    viewColumn?: vscode.ViewColumn
   ): Promise<void> {
     await vscode.commands.executeCommand(
       'vscode.openWith',
       primaryImageUri,
-      ImageDetailsCustomEditorProvider.viewType
+      ImageDetailsCustomEditorProvider.viewType,
+      viewColumn
     );
 
-    const panel = await this.waitForPanelForUri(primaryImageUri);
+    const panel = await this.waitForDocumentPanel(primaryImageUri);
     if (!panel) {
       void vscode.window.showWarningMessage('Unable to open the selected image comparison.');
       return;
+    }
+    if (this.openPanels.get(panel)?.fsPath !== primaryImageUri.fsPath) {
+      // The tab was already open, and moved to another image. The gallery selection must not change.
+      this.openPanels.set(panel, primaryImageUri);
+      panel.title = path.basename(primaryImageUri.fsPath);
+      await this.renderPanelContent(panel, primaryImageUri);
     }
 
     await this.setComparisonImageForPanel(panel, comparisonImageUri, viewMode);
@@ -910,13 +919,14 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   }
 
   /**
-   * Waits briefly for the panel associated with the given URI to be ready.
-   * @param imageUri Image URI associated with the panel.
+   * Waits briefly for the tab opened for an image to be ready, whatever image it displays.
+   * @param imageUri Image URI the tab was opened for.
    * @returns Resolved webview panel when it becomes available.
    */
-  private async waitForPanelForUri(imageUri: vscode.Uri): Promise<vscode.WebviewPanel | undefined> {
+  private async waitForDocumentPanel(imageUri: vscode.Uri): Promise<vscode.WebviewPanel | undefined> {
     for (let attempt = 0; attempt < 12; attempt += 1) {
-      const panel = this.findPanelForUri(imageUri);
+      const panel = Array.from(this.openPanels.keys())
+        .find((candidate) => this.documentPathByPanel.get(candidate) === imageUri.fsPath);
       if (panel) {
         return panel;
       }

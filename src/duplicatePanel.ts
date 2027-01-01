@@ -1,13 +1,21 @@
 /**
- * Panel listing the identical files of a gallery.
+ * Panel listing the identical files or similar images of a gallery.
  */
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { processWithConcurrencyLimit } from './concurrency';
-import { type DuplicateGroup, findDeletableCopies, findDuplicateGroups, type KnownFileHash } from './duplicateScan';
+import {
+  type DuplicateGroup,
+  findDeletableFiles,
+  findIdenticalGroups,
+  findSimilarGroups,
+  isFullySelected,
+  type KnownFileValue
+} from './duplicateScan';
 import type { GalleryImageMeta } from './galleryCache';
 import { formatBytes } from './imageFiles';
 import { getImageInspectorSettings, type ImageInspectorSettings } from './settings';
+import type { ImageSignature } from './similarImages';
 import { buildDuplicateResultsWebview } from './webview';
 
 const REFRESH_DELAY_MS = 100;
@@ -20,6 +28,8 @@ export interface DuplicatePanelGallery {
   getImages(): readonly GalleryImageMeta[];
   /** Sends a message to the gallery webview. */
   postMessage(message: Record<string, unknown>): void;
+  /** Opens two images side by side. */
+  openComparison(leftPath: string, rightPath: string): void;
   /** Removes images from the gallery and moves their files to the trash. */
   deleteImages(images: readonly GalleryImageMeta[]): Promise<unknown>;
 }
@@ -31,14 +41,14 @@ export interface DuplicatePanelGallery {
  */
 export class DuplicatePanel {
   private panel: vscode.WebviewPanel | undefined;
+  private mode: 'identical' | 'similar' = 'identical';
   private phase: 'idle' | 'running' | 'complete' | 'cancelled' | 'failed' = 'idle';
   private progress = { completed: 0, total: 0 };
   private errorMessage = '';
   private groups: DuplicateGroup[] = [];
   /** Kept between scans, so only new and modified files are read again. */
-  private readonly knownHashes = new Map<string, KnownFileHash>();
-  /** Files the user chose to keep. */
-  private readonly chosenPaths = new Set<string>();
+  private readonly knownHashes = new Map<string, KnownFileValue<string>>();
+  private readonly knownSignatures = new Map<string, KnownFileValue<ImageSignature>>();
   /** Whether the gallery changed since the last scan started. */
   private isOutdated = false;
   /** Incremented to cancel the current scan. */
@@ -121,7 +131,8 @@ export class DuplicatePanel {
     if (
       isModified
       || this.phase === 'running'
-      || this.groups.some((group) => group.filePaths.includes(current.filePath))
+      || (this.mode === 'similar' && previous.thumbUrl !== current.thumbUrl)
+      || this.groups.some((group) => group.files.some((file) => file.path === current.filePath))
     ) {
       this.handleImagesChanged();
     }
@@ -137,7 +148,12 @@ export class DuplicatePanel {
       return;
     }
 
-    const message = rawMessage as { type: string; filePath?: unknown; keptPath?: unknown; focusedPath?: unknown };
+    const message = rawMessage as {
+      type: string;
+      mode?: unknown;
+      filePaths?: unknown;
+      focusedPath?: unknown;
+    };
     switch (message.type) {
       case 'duplicate-panel-ready':
         if (this.phase === 'complete' && !this.isOutdated) {
@@ -145,6 +161,10 @@ export class DuplicatePanel {
         } else {
           void this.scan();
         }
+        break;
+      case 'set-duplicate-mode':
+        this.mode = message.mode === 'similar' ? 'similar' : 'identical';
+        void this.scan();
         break;
       case 'start-duplicate-search':
         void this.scan();
@@ -156,47 +176,37 @@ export class DuplicatePanel {
           this.postState();
         }
         break;
-      case 'keep-duplicate':
-        this.keepFile(message.filePath);
+      case 'select-duplicate-files':
+        this.gallery.postMessage({
+          type: 'select-duplicate-files',
+          filePaths: this.filterGroupedPaths(message.filePaths),
+          focusedPath: message.focusedPath
+        });
         break;
-      case 'select-duplicate-group': {
-        const group = this.groups.find(({ keptPath }) => keptPath === message.keptPath);
-        if (group) {
-          this.gallery.postMessage({
-            type: 'select-duplicate-group',
-            filePaths: group.filePaths,
-            keptPath: group.keptPath,
-            focusedPath: message.focusedPath
-          });
+      case 'compare-duplicates': {
+        const filePaths = this.filterGroupedPaths(message.filePaths);
+        if (filePaths.length === 2) {
+          this.gallery.openComparison(filePaths[0], filePaths[1]);
         }
         break;
       }
       case 'delete-duplicates':
-        void this.deleteCopies(
-          message.keptPath === undefined
-            ? this.groups
-            : this.groups.filter(({ keptPath }) => keptPath === message.keptPath)
-        );
+        void this.deleteFiles(new Set(this.filterGroupedPaths(message.filePaths)));
         break;
     }
   }
 
   /**
-   * Chooses the file to keep in its group.
+   * Keeps the paths that belong to the current groups.
    *
-   * @param filePath Path received from the webview.
+   * @param filePaths Paths received from the webview.
+   * @returns Known paths, in the same order.
    */
-  private keepFile(filePath: unknown): void {
-    const group = this.groups.find(({ filePaths }) => filePaths.some((candidate) => candidate === filePath));
-    if (!group) {
-      return;
-    }
-
-    for (const groupPath of group.filePaths) {
-      this.chosenPaths.delete(groupPath);
-    }
-    group.keptPath = String(filePath);
-    this.chosenPaths.add(group.keptPath);
+  private filterGroupedPaths(filePaths: unknown): string[] {
+    const groupedPaths = new Set(this.groups.flatMap((group) => group.files.map((file) => file.path)));
+    return Array.isArray(filePaths)
+      ? filePaths.filter((filePath): filePath is string => groupedPaths.has(filePath))
+      : [];
   }
 
   /**
@@ -219,6 +229,7 @@ export class DuplicatePanel {
   private postState(): void {
     void this.panel?.webview.postMessage({
       type: 'duplicate-panel-state',
+      mode: this.mode,
       phase: this.phase,
       status: this.getStatus(),
       progress: this.progress,
@@ -240,12 +251,11 @@ export class DuplicatePanel {
       return 'Scan failed';
     }
     if (this.groups.length === 0) {
-      return 'No duplicates found';
+      return this.mode === 'similar' ? 'No similar images found' : 'No duplicates found';
     }
 
-    const { length } = this.groups;
-    const { count, bytes } = measureCopies(this.groups);
-    return `${String(length)} ${length === 1 ? 'group' : 'groups'}, ${formatCopyCount(count)}, ${formatBytes(bytes)} recoverable`;
+    const fileCount = this.groups.reduce((count, group) => count + group.files.length, 0);
+    return `${formatCount(this.groups.length, 'group')}, ${formatCount(fileCount, 'file')}`;
   }
 
   /**
@@ -294,14 +304,14 @@ export class DuplicatePanel {
     };
 
     try {
-      const groups = await findDuplicateGroups([...this.gallery.getImages()], this.knownHashes, isCancelled, onProgress);
+      const images = [...this.gallery.getImages()];
+      const groups = this.mode === 'similar'
+        ? await findSimilarGroups(images, this.knownSignatures, isCancelled, onProgress)
+        : await findIdenticalGroups(images, this.knownHashes, isCancelled, onProgress);
       if (isCancelled()) {
         return;
       }
 
-      for (const group of groups) {
-        group.keptPath = group.filePaths.find((filePath) => this.chosenPaths.has(filePath)) ?? group.keptPath;
-      }
       this.groups = groups;
       this.phase = 'complete';
     } catch (error) {
@@ -321,23 +331,30 @@ export class DuplicatePanel {
   }
 
   /**
-   * Moves the copies of some groups to the trash after a confirmation, keeping one file per group.
+   * Moves the selected files to the trash after a confirmation.
    *
-   * @param groups Groups to clean.
+   * @param selectedPaths Files of the current groups.
    */
-  private async deleteCopies(groups: readonly DuplicateGroup[]): Promise<void> {
-    if (groups.length === 0) {
+  private async deleteFiles(selectedPaths: ReadonlySet<string>): Promise<void> {
+    if (selectedPaths.size === 0) {
       return;
     }
 
-    const { count, bytes } = measureCopies(groups);
-    const keptText = groups.length === 1
-      ? `"${path.basename(groups[0].keptPath)}" is kept.`
-      : `One file is kept in each of the ${String(groups.length)} groups.`;
+    const groups = this.groups.filter((group) => group.files.some((file) => selectedPaths.has(file.path)));
+    const selectedFiles = groups.flatMap((group) => group.files).filter((file) => selectedPaths.has(file.path));
+    const bytes = selectedFiles.reduce((total, file) => total + file.size, 0);
+    const fullGroupCount = groups.filter((group) => isFullySelected(group, selectedPaths)).length;
+    const details = [
+      fullGroupCount > 0
+        ? `Warning: all the files of ${formatCount(fullGroupCount, 'group')} are selected, so no copy will remain.`
+        : 'At least one file remains in each group.',
+      this.mode === 'similar' ? 'These images look the same but are not always identical.' : '',
+      `Recoverable space: ${formatBytes(bytes)}.`
+    ];
     const deleteLabel = 'Move to Trash';
     const choice = await vscode.window.showWarningMessage(
-      `Move ${formatCopyCount(count)} to the trash?`,
-      { modal: true, detail: `${keptText} Recoverable space: ${formatBytes(bytes)}.` },
+      `Move ${formatCount(selectedFiles.length, 'file')} to the trash?`,
+      { modal: true, detail: details.filter(Boolean).join(' ') },
       deleteLabel
     );
     if (choice !== deleteLabel) {
@@ -346,13 +363,13 @@ export class DuplicatePanel {
 
     const deletablePaths = new Set<string>();
     await processWithConcurrencyLimit(groups, 8, async (group) => {
-      for (const filePath of await findDeletableCopies(group, this.knownHashes)) {
+      for (const filePath of await findDeletableFiles(group, selectedPaths)) {
         deletablePaths.add(filePath);
       }
     });
-    if (deletablePaths.size < count) {
+    if (deletablePaths.size < selectedFiles.length) {
       void vscode.window.showWarningMessage(
-        `${formatCopyCount(count - deletablePaths.size)} not deleted: files changed since the scan.`
+        `${formatCount(selectedFiles.length - deletablePaths.size, 'file')} not deleted: files changed since the scan.`
       );
     }
 
@@ -361,27 +378,12 @@ export class DuplicatePanel {
 }
 
 /**
- * Measures the files that can be deleted from groups.
+ * Formats a number of items.
  *
- * @param groups Duplicate groups.
- * @returns Number of copies and their total size in bytes.
+ * @param count Number of items.
+ * @param noun Singular name of the items.
+ * @returns Text such as "1 file" or "3 files".
  */
-function measureCopies(groups: readonly DuplicateGroup[]): { count: number; bytes: number } {
-  let count = 0;
-  let bytes = 0;
-  for (const group of groups) {
-    count += group.filePaths.length - 1;
-    bytes += (group.filePaths.length - 1) * group.size;
-  }
-  return { count, bytes };
-}
-
-/**
- * Formats a number of copies.
- *
- * @param count Number of copies.
- * @returns Text such as "1 copy" or "3 copies".
- */
-function formatCopyCount(count: number): string {
-  return `${String(count)} ${count === 1 ? 'copy' : 'copies'}`;
+function formatCount(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }

@@ -18,7 +18,7 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Automatic refresh of folder galleries when images are added, modified, renamed or removed
 - User customization options (toolbar position, accent color, loupe settings)
 - Gallery view for browsing images in a folder
-- Search for identical images in a folder, with cleanup of the copies
+- Search for identical or similar images in a folder, with cleanup of the copies
 
 ## Supported formats
 
@@ -134,11 +134,19 @@ With several images selected, the gallery menu copies their paths or deletes the
 
 ### Duplicate search
 
-The duplicate button of the gallery lists the files with exactly the same content. Resized or recompressed images are not detected.
+The duplicate button of the gallery searches the folder in one of two modes:
 
-- One file is kept in each group, marked with a check: the oldest one, then the one with the shortest name. Click another name to keep it instead.
-- Click a group, or use the Up/Down arrows, to select its copies in the gallery. The kept file is never selected.
-- The trash buttons move the copies of one group, or of all groups, to the trash after a confirmation
+- Identical: files with exactly the same content
+- Similar: also resized, recompressed or converted copies, with or without a plain border. Rotated, mirrored or clearly cropped images are not detected, and nearly identical shots can be listed together: check each group before deleting.
+
+In the results:
+
+- Nothing is selected at first. Click a file to select it, or click it again to deselect it: the selected files are the ones to delete.
+- The selection list selects files in every group at once: one file per group, or all except one. The choice is based on the date and the name length, and in Similar mode also on the file size and the dimensions.
+- The text field selects the files whose name contains some text, such as `copy`, `(1)` or `.webp`. One file of each group always stays unselected.
+- Click a group, or use the Up/Down arrows, to show it in the gallery with the same selection
+- In Similar mode, the comparison button of a group opens its largest image and another one side by side. Click it again to compare the next one.
+- The trash buttons move the selected files of one group, or of all groups, to the trash after a confirmation. It warns when a group would have no file left.
 - The list follows the files added, modified or removed in the folder
 
 ### Editing tools
@@ -215,7 +223,7 @@ Available user settings:
 - src/imageDetailsEditor.ts
   - Image Details editor, saved edits and navigation (history in src/editHistory.ts, file writes in src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate search in src/duplicatePanel.ts and src/duplicateScan.ts, change detection in src/folderWatcher.ts)
+  - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate search in src/duplicatePanel.ts, src/duplicateScan.ts and src/similarImages.ts, change detection in src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Metadata extraction via sharp, EXIF reading, previews and thumbnails
 - src/imageEditing.ts
@@ -329,7 +337,7 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
 - Paramètres de personnalisation (position toolbar, couleur d'accent, réglages de loupe)
 - Galerie de navigation pour les images d'un même dossier
-- Recherche des images identiques d'un dossier, avec nettoyage des copies
+- Recherche des images identiques ou similaires d'un dossier, avec nettoyage des copies
 
 ## Formats supportés
 
@@ -445,11 +453,19 @@ Avec plusieurs images sélectionnées, le menu de la galerie copie leurs chemins
 
 ### Recherche de doublons
 
-Le bouton doublons de la galerie liste les fichiers au contenu strictement identique. Les images redimensionnées ou recompressées ne sont pas détectées.
+Le bouton doublons de la galerie analyse le dossier selon deux modes:
 
-- Un fichier est conservé dans chaque groupe, marqué d'une coche: le plus ancien, puis celui au nom le plus court. Cliquer sur un autre nom pour le conserver à la place.
-- Cliquer sur un groupe, ou utiliser les flèches haut/bas, pour sélectionner ses copies dans la galerie. Le fichier conservé n'est jamais sélectionné.
-- Les boutons corbeille mettent à la corbeille les copies d'un groupe, ou de tous les groupes, après confirmation
+- Identical: les fichiers au contenu strictement identique
+- Similar: aussi les copies redimensionnées, recompressées ou converties, avec ou sans bordure unie. Les images pivotées, en miroir ou nettement recadrées ne sont pas détectées, et des prises de vue presque identiques peuvent être regroupées: vérifier chaque groupe avant de supprimer.
+
+Dans les résultats:
+
+- Rien n'est sélectionné au départ. Cliquer sur un fichier pour le sélectionner, ou à nouveau pour le désélectionner: les fichiers sélectionnés sont ceux à supprimer.
+- La liste de sélection choisit des fichiers dans tous les groupes à la fois: un fichier par groupe, ou tous sauf un. Le choix se fait selon la date et la longueur du nom, et en mode Similar aussi selon le poids et les dimensions.
+- Le champ de texte sélectionne les fichiers dont le nom contient un texte, par exemple `copie`, `(1)` ou `.webp`. Un fichier de chaque groupe reste toujours non sélectionné.
+- Cliquer sur un groupe, ou utiliser les flèches haut/bas, pour l'afficher dans la galerie avec la même sélection
+- En mode Similar, le bouton de comparaison d'un groupe ouvre côte à côte sa plus grande image et une autre. Cliquer à nouveau pour comparer la suivante.
+- Les boutons corbeille mettent à la corbeille les fichiers sélectionnés d'un groupe, ou de tous les groupes, après confirmation. Un avertissement s'affiche si un groupe doit perdre tous ses fichiers.
 - La liste suit les fichiers ajoutés, modifiés ou supprimés dans le dossier
 
 ### Outils d'édition
@@ -526,7 +542,7 @@ Paramètres utilisateur disponibles:
 - src/imageDetailsEditor.ts
   - Éditeur Image Details, éditions enregistrées et navigation (historique dans src/editHistory.ts, écriture des fichiers dans src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, recherche de doublons dans src/duplicatePanel.ts et src/duplicateScan.ts, détection des changements dans src/folderWatcher.ts)
+  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, recherche de doublons dans src/duplicatePanel.ts, src/duplicateScan.ts et src/similarImages.ts, détection des changements dans src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Lecture des métadonnées via sharp, lecture EXIF, aperçus et miniatures
 - src/imageEditing.ts
