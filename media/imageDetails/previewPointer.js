@@ -21,6 +21,20 @@ function handlePreviewWheelZoom(event) {
 }
 
 /**
+ * Zooms or scrolls the preview when the wheel is used over the crop box, which is outside the scrolled element.
+ *
+ * @param {WheelEvent} event Wheel event from the crop box.
+ */
+function handleCropBoxWheel(event) {
+  if (event.ctrlKey || event.metaKey) {
+    handlePreviewWheelZoom(event);
+    return;
+  }
+
+  preview?.scrollBy(event.deltaX, event.deltaY);
+}
+
+/**
  * Enables non-passive wheel zoom handling only while modifiers are active.
  */
 function enablePreviewWheelZoomListener() {
@@ -235,5 +249,13 @@ cropSelectionBox?.addEventListener('pointerdown', (event) => {
   const targetHandle = event.target instanceof Element
     ? event.target.getAttribute('data-crop-handle') || ''
     : '';
+  if (!targetHandle && isFullImageCrop(cropDraftBounds)) {
+    // A full-image box cannot move, so the drag draws a new one.
+    beginCropDrawInteraction(event);
+    return;
+  }
+
   beginCropBoxInteraction(event, targetHandle);
 });
+
+cropSelectionBox?.addEventListener('wheel', handleCropBoxWheel, { passive: false });

@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+### Fixed
+- Crop: dragging on the image now draws a selection right away, even when the initial selection covers the whole image.
+- Crop: a simple click outside the selection no longer replaces it with a tiny one.
+- Crop: a selection drawn at the right or bottom edge no longer goes past the image, which made saving fail.
+- Crop: applying a selection that covers the whole image no longer rewrites the file.
+- Crop: the mouse wheel now scrolls and zooms (`Ctrl`/`Cmd`) when the pointer is over the selection.
+- Crop: the left and right arrow keys no longer move to another image and lose the selection.
+- When a crop, rotation or mirror cannot be saved, the preview now shows the unchanged image again.
+
 ## [1.22.0] - 2027-01-01
 ### Added
 - `Delete` or the new toolbar button in Image Details now moves the displayed image to the system trash and shows the next one.

@@ -130,6 +130,16 @@ test('rapid edits on one file are applied in order', async () => {
   await waitFor(() => /8 × 25/.test(panel.webview.html));
 });
 
+test('the page is told when an edit cannot be saved', async () => {
+  const filePath = inWork('crop.svg');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>';
+  fs.writeFileSync(filePath, svg);
+  const panel = await extension.openImage(filePath);
+  panel.receive({ type: 'crop-image', bounds: { left: 0, top: 0, width: 5, height: 5 } });
+  await waitFor(() => panel.posted.some((message) => message.type === 'image-edit-failed'));
+  assert.equal(fs.readFileSync(filePath, 'utf8'), svg);
+});
+
 test('deleting the displayed image shows the next one, then closes the last tab', async () => {
   const names = ['a', 'b', 'c'].map((name) => inWork(`delete-${name}.png`));
   for (const filePath of names) {

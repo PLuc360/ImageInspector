@@ -972,6 +972,11 @@ th {
   pointer-events: auto;
   touch-action: none;
   z-index: 5;
+  cursor: move;
+}
+
+.crop-selection-box.is-full-image {
+  cursor: crosshair;
 }
 
 .crop-selection-box.is-dragging {

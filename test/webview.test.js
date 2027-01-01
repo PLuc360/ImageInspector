@@ -195,6 +195,71 @@ test('unsaved rotations and crops only change the preview', options, async () =>
   assert.deepEqual(sizes, [[256, 256], [20, 40], [40, 20]]);
 });
 
+test('the crop selection is drawn, kept and applied as expected', options, async () => {
+  extension.settings.saveEditsToOriginalFile = true;
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, press }) => {
+    Element.prototype.setPointerCapture = () => {};
+    const shown = document.getElementById('preview-image');
+    const at = (x, y) => {
+      const rect = shown.getBoundingClientRect();
+      const scale = rect.width / shown.naturalWidth;
+      return { clientX: rect.left + x * scale, clientY: rect.top + y * scale };
+    };
+    const drag = (from, to) => {
+      const target = document.elementFromPoint(at(...from).clientX, at(...from).clientY);
+      for (const [type, point] of [['pointerdown', from], ['pointermove', to], ['pointerup', to]]) {
+        target.dispatchEvent(new PointerEvent(type, { ...at(...point), pointerId: 1, bubbles: true, cancelable: true }));
+      }
+      return Object.values(cropDraftBounds);
+    };
+    const states = {};
+    applyGalleryNavigationState({ enabled: true, hasPrevious: true, hasNext: true });
+    sentMessages.length = 0;
+
+    setCropMode(true);
+    press(document.body, 'Enter');
+    states.untouched = [cropMode, sentMessages.length];
+
+    setCropMode(true);
+    states.drawn = drag([60, 60], [160, 140]);
+    states.moved = drag([100, 100], [110, 105]);
+    states.clicked = drag([20, 20], [20, 20]);
+    press(document.body, 'ArrowRight');
+    states.navigation = sentMessages.length;
+    const zoomBefore = getDisplayedZoom();
+    document.getElementById('crop-selection-box')
+      .dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }));
+    states.zoomed = getDisplayedZoom() > zoomBefore;
+    setZoom(1);
+    setCropMode(false);
+    setCropMode(true, { left: 10, top: 10, width: 20, height: 20 });
+    states.edge = drag([250, 255], [255.5, 255.5]);
+
+    press(document.body, 'Enter');
+    await sleep(500);
+    states.cropped = [shown.naturalWidth, shown.naturalHeight];
+    states.sent = sentMessages.map(({ type }) => type);
+    post({ type: 'image-edit-failed' });
+    await sleep(500);
+    states.restored = [shown.naturalWidth, shown.naturalHeight];
+    return states;
+  });
+  const { drawn, edge, ...others } = result;
+  // Rendered positions are rounded to whole screen pixels.
+  drawn.forEach((value, index) => assert.ok(Math.abs(value - [60, 60, 100, 80][index]) <= 1, String(drawn)));
+  assert.ok(edge[0] + edge[2] <= 256 && edge[1] + edge[3] <= 256 && edge[3] === 4, String(edge));
+  assert.deepEqual(others, {
+    untouched: [false, 0],
+    moved: [drawn[0] + 10, drawn[1] + 5, drawn[2], drawn[3]],
+    clicked: others.moved,
+    navigation: 0,
+    zoomed: true,
+    cropped: [edge[2], edge[3]],
+    sent: ['crop-image'],
+    restored: [256, 256]
+  });
+});
+
 test('side-by-side comparison finds each difference', options, async () => {
   const labels = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, runWorkers }) => {
     const preview = document.getElementById('preview-image');

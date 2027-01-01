@@ -180,6 +180,16 @@ async function applyImageTransformToPreview() {
 }
 
 /**
+ * Shows the image as it is on disk again, after an edit could not be saved.
+ */
+function discardPreviewTransforms() {
+  imageTransformOperations = [];
+  imageTransformRedoOperations = [];
+  updateTransformHistoryButtonsState();
+  void applyImageTransformToPreview();
+}
+
+/**
  * Rotates the preview image by 90-degree increments.
  *
  * @param quarterTurnDelta Rotation delta in quarter-turns.

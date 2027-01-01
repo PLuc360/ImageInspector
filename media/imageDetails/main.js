@@ -93,7 +93,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (!galleryNavigationEnabled) {
+  if (!galleryNavigationEnabled || cropMode) {
     return;
   }
 
@@ -236,6 +236,9 @@ window.addEventListener('message', (event) => {
           scheduleCompareDifferenceAnalysis();
         }
       }
+      break;
+    case 'image-edit-failed':
+      discardPreviewTransforms();
       break;
     case 'update-gallery-navigation':
       applyGalleryNavigationState(message.navigation ?? {});

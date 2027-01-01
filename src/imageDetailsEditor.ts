@@ -632,6 +632,10 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             : 'mirrored vertically'
           : 'cropped';
       this.showEditError(`Unable to save the ${actionLabel} image.`, filePath, error);
+      // The page already shows the edit, unless it was closed or moved to another image.
+      if (this.openPanels.get(panel)?.fsPath === filePath) {
+        void panel.webview.postMessage({ type: 'image-edit-failed' });
+      }
     }
   }
 

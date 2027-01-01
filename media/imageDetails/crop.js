@@ -229,10 +229,12 @@ function normalizeCropBounds(bounds) {
     return fullBounds;
   }
 
-  const left = clamp(Math.round(Number(bounds.left)), 0, Math.max(0, fullBounds.width - 1));
-  const top = clamp(Math.round(Number(bounds.top)), 0, Math.max(0, fullBounds.height - 1));
-  const width = clamp(Math.round(Number(bounds.width)), CROP_MIN_SIZE, Math.max(CROP_MIN_SIZE, fullBounds.width - left));
-  const height = clamp(Math.round(Number(bounds.height)), CROP_MIN_SIZE, Math.max(CROP_MIN_SIZE, fullBounds.height - top));
+  const minWidth = Math.min(CROP_MIN_SIZE, fullBounds.width);
+  const minHeight = Math.min(CROP_MIN_SIZE, fullBounds.height);
+  const left = clamp(Math.round(Number(bounds.left)), 0, fullBounds.width - minWidth);
+  const top = clamp(Math.round(Number(bounds.top)), 0, fullBounds.height - minHeight);
+  const width = clamp(Math.round(Number(bounds.width)), minWidth, fullBounds.width - left);
+  const height = clamp(Math.round(Number(bounds.height)), minHeight, fullBounds.height - top);
 
   return {
     left,
@@ -240,6 +242,17 @@ function normalizeCropBounds(bounds) {
     width,
     height
   };
+}
+
+/**
+ * Returns whether crop bounds cover the whole image, meaning that nothing would be cropped.
+ *
+ * @param {{ left: number; top: number; width: number; height: number } | null} bounds Normalized crop bounds.
+ * @returns {boolean} True when the bounds match the full image.
+ */
+function isFullImageCrop(bounds) {
+  const fullBounds = getFullImageCropBounds();
+  return !!bounds && !!fullBounds && bounds.width === fullBounds.width && bounds.height === fullBounds.height;
 }
 
 /**
@@ -436,6 +449,7 @@ function renderCropSelectionBox() {
   cropSelectionBox.style.width = `${String(Math.round(width))}px`;
   cropSelectionBox.style.height = `${String(Math.round(height))}px`;
   cropSelectionBox.classList.toggle('is-dragging', cropInteractionPointerId !== null);
+  cropSelectionBox.classList.toggle('is-full-image', isFullImageCrop(normalizedBounds));
   cropSelectionBox.classList.remove('is-hidden');
   updateCropSelectionOverlayPlacement(width, height);
 }
@@ -534,6 +548,7 @@ function enterCropModeWithDefaultBounds() {
 
 /**
  * Applies the current crop draft to the preview and optionally to the original file.
+ * A draft covering the whole image only leaves crop mode, so the file is not encoded again for nothing.
  */
 function applyCropDraftSelection() {
   const normalizedBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
@@ -542,6 +557,10 @@ function applyCropDraftSelection() {
   }
 
   setCropMode(false);
+  if (isFullImageCrop(normalizedBounds)) {
+    return;
+  }
+
   cropPreviewImage(normalizedBounds);
   if (saveEditsToOriginalFile) {
     vscode?.postMessage({ type: 'crop-image', bounds: normalizedBounds });
@@ -549,7 +568,7 @@ function applyCropDraftSelection() {
 }
 
 /**
- * Starts a new crop draft by dragging on the image.
+ * Prepares a new crop draft. The current one is kept until the pointer really moves.
  *
  * @param {PointerEvent} event Pointer event that begins the interaction.
  */
@@ -564,16 +583,12 @@ function beginCropDrawInteraction(event) {
   }
 
   cropInteractionPointerId = event.pointerId;
-  cropInteractionKind = 'draw';
+  cropInteractionKind = 'draw-pending';
   cropInteractionCaptureElement = previewBody;
+  cropInteractionStartClientX = event.clientX;
+  cropInteractionStartClientY = event.clientY;
   cropInteractionStartNaturalX = startPoint.x;
   cropInteractionStartNaturalY = startPoint.y;
-  cropDraftBounds = normalizeCropBounds({
-    left: Math.floor(startPoint.x),
-    top: Math.floor(startPoint.y),
-    width: CROP_MIN_SIZE,
-    height: CROP_MIN_SIZE
-  });
   previewBody.setPointerCapture(event.pointerId);
   renderCropSelectionBox();
   stopEvent(event);
@@ -616,6 +631,15 @@ function updateCropInteraction(clientX, clientY) {
   const fullBounds = getFullImageCropBounds();
   if (!fullBounds) {
     return;
+  }
+
+  if (cropInteractionKind === 'draw-pending') {
+    const distance = Math.hypot(clientX - cropInteractionStartClientX, clientY - cropInteractionStartClientY);
+    if (distance < CROP_DRAW_THRESHOLD_PX) {
+      return;
+    }
+
+    cropInteractionKind = 'draw';
   }
 
   if (cropInteractionKind === 'draw') {
