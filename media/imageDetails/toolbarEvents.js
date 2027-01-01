@@ -80,6 +80,11 @@ cropSensitivityInput?.addEventListener('change', () => {
   vscode?.postMessage({ type: 'set-auto-crop-sensitivity', value: Number(cropSensitivityInput.value) });
 });
 
+cropSensitivityInput?.addEventListener('pointerup', () => {
+  // The arrow keys must move the selection again, instead of the slider.
+  cropSensitivityInput.blur();
+});
+
 bindClickAction(cropApplyButton, () => {
   applyCropDraftSelection();
 });

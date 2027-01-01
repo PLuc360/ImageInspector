@@ -348,6 +348,43 @@ test('the crop selection keeps the chosen ratio', options, async () => {
   assert.deepEqual(restored, ['1:1', true]);
 });
 
+test('the arrow keys move the crop selection', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async () => {
+    applyGalleryNavigationState({ enabled: true, hasPrevious: true, hasNext: true });
+    sentMessages.length = 0;
+    const press = (key, modifiers, target = document.body) => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...modifiers }));
+      return Object.values(cropDraftBounds);
+    };
+    const grid = document.getElementById('crop-selection-grid');
+    const isGridHidden = () => grid.classList.contains('is-hidden');
+    setCropMode(true, { left: 100, top: 100, width: 150, height: 120 });
+    const states = {
+      grid: [isGridHidden()],
+      moved: [press('ArrowLeft'), press('ArrowUp'), press('ArrowDown', { shiftKey: true }), press('ArrowRight', { shiftKey: true })],
+      ignored: [press('ArrowLeft', { ctrlKey: true }), press('ArrowLeft', {}, document.getElementById('crop-sensitivity'))],
+      sent: sentMessages.length
+    };
+    resetCropDraftBounds();
+    states.reset = Object.values(cropDraftBounds);
+    setCropMode(false);
+    setCropMode(true, { left: 10, top: 10, width: 20, height: 20 });
+    states.grid.push(isGridHidden());
+    setCropMode(false);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    states.navigation = sentMessages.map(({ type }) => type);
+    return states;
+  });
+  assert.deepEqual(result, {
+    grid: [false, true],
+    moved: [[99, 100, 150, 120], [99, 99, 150, 120], [99, 109, 150, 120], [106, 109, 150, 120]],
+    ignored: [[106, 109, 150, 120], [106, 109, 150, 120]],
+    sent: 0,
+    reset: [100, 100, 150, 120],
+    navigation: ['navigate-gallery-image']
+  });
+});
+
 test('borders are detected on each side separately', options, async () => {
   const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
     const shown = document.getElementById('preview-image');

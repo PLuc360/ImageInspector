@@ -93,6 +93,10 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (handleCropArrowKey(event)) {
+    return;
+  }
+
   if (!galleryNavigationEnabled || cropMode) {
     return;
   }

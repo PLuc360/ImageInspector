@@ -487,6 +487,7 @@ export function buildCustomEditorWebview(
       ${icoGalleryMarkup}
       <div id="zoom-selection-box" class="zoom-selection-box" aria-hidden="true"></div>
       <div id="crop-selection-box" class="crop-selection-box is-hidden" aria-hidden="true">
+        <div id="crop-selection-grid" class="crop-selection-grid"></div>
         <div id="crop-selection-message" class="crop-selection-message is-hidden">No border detected. Drag to select an area.</div>
         <div id="crop-selection-dimension" class="crop-selection-dimension"></div>
         <div id="crop-selection-coordinate-nw" class="crop-selection-coordinate corner-nw"></div>

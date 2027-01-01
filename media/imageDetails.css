@@ -995,6 +995,32 @@ th {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4), 0 0 14px rgba(var(--toolbar-green-accent-rgb), 0.45);
 }
 
+/* Rule of thirds: the shadow keeps the lines visible on light images. */
+.crop-selection-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.crop-selection-grid::before,
+.crop-selection-grid::after {
+  content: '';
+  position: absolute;
+  box-sizing: border-box;
+  border: 0 solid rgba(255, 255, 255, 0.5);
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.7));
+}
+
+.crop-selection-grid::before {
+  inset: 0 33.33%;
+  border-width: 0 1px;
+}
+
+.crop-selection-grid::after {
+  inset: 33.33% 0;
+  border-width: 1px 0;
+}
+
 .crop-selection-message,
 .crop-selection-dimension,
 .crop-selection-coordinate {

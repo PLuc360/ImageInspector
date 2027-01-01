@@ -482,6 +482,7 @@ function renderCropSelectionBox() {
   cropSelectionBox.classList.toggle('is-full-image', isFullImage);
   cropSelectionMessage?.classList.toggle('is-hidden', !isFullImage || !isFullImageCrop(cropDefaultBounds));
   cropSelectionBox.classList.remove('is-hidden');
+  cropSelectionGrid?.classList.toggle('is-hidden', Math.min(width, height) < CROP_GRID_MIN_SIZE_PX);
   updateCropSelectionOverlayPlacement(width, height);
 }
 
@@ -666,6 +667,48 @@ function setManualCropBounds(bounds) {
 }
 
 /**
+ * Moves crop bounds without resizing them, keeping them inside the image.
+ *
+ * @param {{ left: number; top: number; width: number; height: number }} bounds Bounds to move.
+ * @param {number} deltaX Horizontal movement in image pixels.
+ * @param {number} deltaY Vertical movement in image pixels.
+ */
+function moveCropBounds(bounds, deltaX, deltaY) {
+  const fullBounds = getFullImageCropBounds();
+  if (!fullBounds) {
+    return;
+  }
+
+  setManualCropBounds({
+    left: clamp(Math.round(bounds.left + deltaX), 0, Math.max(0, fullBounds.width - bounds.width)),
+    top: clamp(Math.round(bounds.top + deltaY), 0, Math.max(0, fullBounds.height - bounds.height)),
+    width: bounds.width,
+    height: bounds.height
+  });
+}
+
+/**
+ * Moves the crop selection with the arrow keys: one image pixel, or more with Shift.
+ *
+ * @param {KeyboardEvent} event Keyboard event.
+ * @returns {boolean} True when the key was handled.
+ */
+function handleCropArrowKey(event) {
+  const direction = CROP_ARROW_DIRECTIONS[event.key];
+  if (!cropMode || !direction || event.altKey || event.ctrlKey || event.metaKey) {
+    return false;
+  }
+
+  event.preventDefault();
+  if (cropDraftBounds && cropInteractionPointerId === null) {
+    const step = event.shiftKey ? CROP_LARGE_KEY_STEP : 1;
+    moveCropBounds(cropDraftBounds, direction[0] * step, direction[1] * step);
+  }
+
+  return true;
+}
+
+/**
  * Updates the crop draft based on the active crop interaction and pointer position.
  *
  * @param {number} clientX Pointer X position in viewport coordinates.
@@ -730,14 +773,7 @@ function updateCropInteraction(clientX, clientY) {
   const deltaY = (clientY - cropInteractionStartClientY) / currentZoom;
 
   if (cropInteractionKind === 'move') {
-    const nextLeft = clamp(Math.round(startBounds.left + deltaX), 0, Math.max(0, fullBounds.width - startBounds.width));
-    const nextTop = clamp(Math.round(startBounds.top + deltaY), 0, Math.max(0, fullBounds.height - startBounds.height));
-    setManualCropBounds({
-      left: nextLeft,
-      top: nextTop,
-      width: startBounds.width,
-      height: startBounds.height
-    });
+    moveCropBounds(startBounds, deltaX, deltaY);
     return;
   }
 

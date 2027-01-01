@@ -4,10 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [1.23.0] - 2027-01-01
 ### Added
 - Crop: the selection can now be resized by dragging any point of its edges.
 - Crop: the selection can now keep an aspect ratio (original, 1:1, 4:3, 3:2, 16:9 and their portrait versions). The choice is remembered for the next images.
+- Crop: the arrow keys now move the selection by one pixel, or by ten with `Shift`.
+- Crop: added a rule of thirds grid to the selection.
 
 ### Changed
 - Crop: borders are now detected on each side separately, so a border on a single side or borders of different colors are found.
@@ -20,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Crop: a selection drawn at the right or bottom edge no longer goes past the image, which made saving fail.
 - Crop: applying a selection that covers the whole image no longer rewrites the file.
 - Crop: the mouse wheel now scrolls and zooms (`Ctrl`/`Cmd`) when the pointer is over the selection.
-- Crop: the left and right arrow keys no longer move to another image and lose the selection.
+- Crop: the left and right arrow keys no longer move to another image, which lost the selection.
 - When a crop, rotation or mirror cannot be saved, the preview now shows the unchanged image again.
 
 ## [1.22.0] - 2027-01-01
