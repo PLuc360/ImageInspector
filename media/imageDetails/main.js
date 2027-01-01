@@ -19,7 +19,7 @@ window.addEventListener('keydown', (event) => {
   const code = event.code;
   const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
 
-  if (cropMode && key === 'Enter') {
+  if (cropMode && key === 'Enter' && event.target !== cropRatioSelect) {
     event.preventDefault();
     applyCropDraftSelection();
     return;
@@ -149,7 +149,8 @@ image?.addEventListener('load', () => {
   syncOverviewMapSource();
   refreshPipetteImageBuffer();
   cropImageData = null;
-  cropDraftBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
+  cropRatioBaseBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
+  cropDraftBounds = cropDraftBounds ? fitCropBoundsToRatio(cropDraftBounds) : null;
   cropDefaultBounds = cropDefaultBounds ? normalizeCropBounds(cropDefaultBounds) : null;
   scheduleInitialViewModeDecision();
   requestOverviewMapViewportUpdate();
@@ -257,6 +258,7 @@ initializeGalleryNavigationFromDom();
 initializeCompareDiffSettingsFromDom();
 initializeCustomBackgroundToggleState();
 initializeAntialiasingState();
+initializeCropRatio();
 initializeInfoOverlayVisibility();
 initializeInfoOverlayPosition();
 initializeIcoGallery();

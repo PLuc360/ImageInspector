@@ -271,6 +271,83 @@ test('the crop selection is drawn, kept and applied as expected', options, async
   });
 });
 
+test('the crop selection keeps the chosen ratio', options, async () => {
+  const { html } = (await extension.openImage(imagePath)).webview;
+  const result = runInPage(html, async ({ press }) => {
+    const shown = document.getElementById('preview-image');
+    const canvas = document.createElement('canvas');
+    canvas.width = 300;
+    canvas.height = 200;
+    shown.src = canvas.toDataURL();
+    await new Promise((resolve) => shown.addEventListener('load', resolve, { once: true }));
+    const select = document.getElementById('crop-ratio');
+    const read = () => Object.values(cropDraftBounds);
+    const choose = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+      return read();
+    };
+    const states = { hidden: [select.classList.contains('is-hidden')] };
+    document.getElementById('crop-auto').click();
+    states.hidden.push(select.classList.contains('is-hidden'));
+    states.chosen = ['1:1', '16:9', '9:16', '3:2', 'original', 'free', '1:1'].map(choose);
+
+    const bounds = { left: 100, top: 50, width: 80, height: 80 };
+    states.resized = {
+      e: resizeCropBoundsWithRatio(bounds, 'e', 20, 50, 1),
+      n: resizeCropBoundsWithRatio(bounds, 'n', 50, -20, 1),
+      se: resizeCropBoundsWithRatio(bounds, 'se', 30, 10, 1),
+      nw: resizeCropBoundsWithRatio(bounds, 'nw', 500, 500, 1),
+      w: resizeCropBoundsWithRatio(bounds, 'w', -500, 0, 1)
+    };
+    states.drawn = [
+      drawCropBoundsWithRatio({ x: 50, y: 50 }, { x: 150, y: 60 }, 2),
+      drawCropBoundsWithRatio({ x: 50, y: 50 }, { x: 0, y: 0 }, 0.5),
+      drawCropBoundsWithRatio({ x: 299.8, y: 199.8 }, { x: 300, y: 200 }, 1)
+    ];
+    for (const group of [states.resized, states.drawn]) {
+      Object.keys(group).forEach((key) => { group[key] = Object.values(group[key]); });
+    }
+
+    // Every drag must stay inside the image and keep the ratio within one pixel.
+    states.invalid = [];
+    for (const ratio of [1, 4 / 3, 3 / 4, 16 / 9, 9 / 16]) {
+      for (let step = 0; step < 400; step += 1) {
+        const [x1, y1, x2, y2] = [7, 11, 13, 17].map((prime, axis) => (step * prime * 1.37) % (axis % 2 ? 200 : 300));
+        const drawn = drawCropBoundsWithRatio({ x: x1, y: y1 }, { x: x2, y: y2 }, ratio);
+        const handle = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'][step % 8];
+        for (const { left, top, width, height } of [drawn, resizeCropBoundsWithRatio(drawn, handle, x2 - 150, y2 - 100, ratio)]) {
+          if (left < 0 || top < 0 || left + width > 300 || top + height > 200 || Math.abs(width - height * ratio) > Math.max(1, ratio)) {
+            states.invalid.push([ratio, step, left, top, width, height]);
+          }
+        }
+      }
+    }
+
+    select.focus();
+    press(select, 'Enter');
+    states.listKeepsEnter = cropMode;
+    states.stored = { ...localStorage };
+    return states;
+  });
+  const { stored, ...states } = result;
+  assert.deepEqual(states, {
+    hidden: [true, false],
+    chosen: [[50, 0, 200, 200], [0, 15, 300, 169], [93, 0, 113, 200], [0, 0, 300, 200], [0, 0, 300, 200], [0, 0, 300, 200], [50, 0, 200, 200]],
+    resized: {
+      e: [100, 40, 100, 100], n: [90, 30, 100, 100], se: [100, 50, 100, 100], nw: [176, 126, 4, 4], w: [0, 0, 180, 180]
+    },
+    drawn: [[50, 50, 100, 50], [25, 0, 25, 50], [296, 196, 4, 4]],
+    invalid: [],
+    listKeepsEnter: true
+  });
+  const restored = runInPage(html, async () => {
+    document.getElementById('crop-auto').click();
+    return [document.getElementById('crop-ratio').value, cropDraftBounds.width === cropDraftBounds.height];
+  }, stored);
+  assert.deepEqual(restored, ['1:1', true]);
+});
+
 test('borders are detected on each side separately', options, async () => {
   const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
     const shown = document.getElementById('preview-image');

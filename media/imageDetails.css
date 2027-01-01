@@ -458,6 +458,18 @@ body {
   color: var(--vscode-button-foreground);
 }
 
+.zoom-toolbar #crop-ratio {
+  height: 26px;
+  border: 1px solid var(--toolbar-control-border-color);
+  border-radius: 999px;
+  padding: 0 6px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 .zoom-toolbar #crop-sensitivity {
   width: 72px;
   accent-color: var(--vscode-focusBorder);

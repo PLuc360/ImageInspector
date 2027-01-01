@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 ### Added
 - Crop: the selection can now be resized by dragging any point of its edges.
+- Crop: the selection can now keep an aspect ratio (original, 1:1, 4:3, 3:2, 16:9 and their portrait versions). The choice is remembered for the next images.
 
 ### Changed
 - Crop: borders are now detected on each side separately, so a border on a single side or borders of different colors are found.

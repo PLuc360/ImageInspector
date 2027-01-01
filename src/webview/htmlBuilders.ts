@@ -13,6 +13,7 @@ const IMAGE_DETAILS_SCRIPTS = [
   'transforms',
   'settings',
   'crop',
+  'cropRatio',
   'comparison',
   'compareDifferences',
   'pipette',
@@ -316,6 +317,11 @@ export function buildCustomEditorWebview(
           <button id="crop-apply" type="button" class="is-hidden" title="Apply crop (Enter)" aria-label="Apply crop">
             <span class="icon" aria-hidden="true">✓</span>
           </button>
+          <select id="crop-ratio" class="is-hidden" title="Crop aspect ratio" aria-label="Crop aspect ratio">
+            <option value="free">Free</option>
+            <option value="original">Original</option>
+            ${['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16'].map((ratio) => `<option value="${ratio}">${ratio}</option>`).join('')}
+          </select>
           <input id="crop-sensitivity" class="is-hidden" type="range" min="0" max="64" step="1" value="${String(autoCropSensitivity)}" title="Border detection sensitivity" aria-label="Border detection sensitivity">
           <button id="transform-undo" type="button" title="Reset crop or undo last transform" aria-label="Reset crop or undo last transform">
             <span class="icon" aria-hidden="true">↶</span>

@@ -171,8 +171,7 @@ function scheduleCropDetection() {
     }
 
     cropDefaultBounds = detectAutoCropBounds() || getFullImageCropBounds();
-    cropDraftBounds = normalizeCropBounds(cropDefaultBounds);
-    updateCropModeUi();
+    resetCropDraftBounds();
   });
 }
 
@@ -502,6 +501,7 @@ function updateCropModeUi() {
     cropApplyButton.disabled = !cropMode || !cropDraftBounds;
   }
 
+  cropRatioSelect?.classList.toggle('is-hidden', !cropMode);
   cropSensitivityInput?.classList.toggle('is-hidden', !cropMode);
 
   if (!cropMode) {
@@ -547,11 +547,13 @@ function setCropMode(isEnabled, initialBounds = null) {
 
     cropMode = true;
     cropDefaultBounds = normalizeCropBounds(initialBounds) || getFullImageCropBounds();
-    cropDraftBounds = normalizeCropBounds(cropDraftBounds || cropDefaultBounds);
+    cropRatioBaseBounds = cropDraftBounds || cropDefaultBounds;
+    cropDraftBounds = fitCropBoundsToRatio(cropRatioBaseBounds);
   } else {
     cropMode = false;
     cropDraftBounds = null;
     cropDefaultBounds = null;
+    cropRatioBaseBounds = null;
     cropImageData = null;
     endCropInteraction();
   }
@@ -560,14 +562,15 @@ function setCropMode(isEnabled, initialBounds = null) {
 }
 
 /**
- * Resets the current crop draft to the default auto-detected bounds, or to the full image.
+ * Resets the current crop draft to the default auto-detected bounds, or to the full image, with the selected ratio.
  */
 function resetCropDraftBounds() {
   if (!cropMode) {
     return;
   }
 
-  cropDraftBounds = normalizeCropBounds(cropDefaultBounds) || getFullImageCropBounds();
+  cropRatioBaseBounds = cropDefaultBounds;
+  cropDraftBounds = fitCropBoundsToRatio(cropRatioBaseBounds);
   updateCropModeUi();
 }
 
@@ -652,6 +655,17 @@ function beginCropBoxInteraction(event, handle) {
 }
 
 /**
+ * Displays bounds set by hand.
+ *
+ * @param {{ left: number; top: number; width: number; height: number } | null} bounds New crop draft.
+ */
+function setManualCropBounds(bounds) {
+  cropDraftBounds = bounds;
+  cropRatioBaseBounds = bounds;
+  renderCropSelectionBox();
+}
+
+/**
  * Updates the crop draft based on the active crop interaction and pointer position.
  *
  * @param {number} clientX Pointer X position in viewport coordinates.
@@ -676,9 +690,16 @@ function updateCropInteraction(clientX, clientY) {
     cropInteractionKind = 'draw';
   }
 
+  const ratio = getCropRatio();
   if (cropInteractionKind === 'draw') {
     const currentPoint = getNaturalImagePointFromClient(clientX, clientY);
     if (!currentPoint) {
+      return;
+    }
+
+    if (ratio) {
+      const startPoint = { x: cropInteractionStartNaturalX, y: cropInteractionStartNaturalY };
+      setManualCropBounds(drawCropBoundsWithRatio(startPoint, currentPoint, ratio));
       return;
     }
 
@@ -686,13 +707,12 @@ function updateCropInteraction(clientX, clientY) {
     const top = Math.min(cropInteractionStartNaturalY, currentPoint.y);
     const right = Math.max(cropInteractionStartNaturalX, currentPoint.x);
     const bottom = Math.max(cropInteractionStartNaturalY, currentPoint.y);
-    cropDraftBounds = normalizeCropBounds({
+    setManualCropBounds(normalizeCropBounds({
       left,
       top,
       width: Math.max(CROP_MIN_SIZE, right - left),
       height: Math.max(CROP_MIN_SIZE, bottom - top)
-    });
-    renderCropSelectionBox();
+    }));
     return;
   }
 
@@ -712,13 +732,17 @@ function updateCropInteraction(clientX, clientY) {
   if (cropInteractionKind === 'move') {
     const nextLeft = clamp(Math.round(startBounds.left + deltaX), 0, Math.max(0, fullBounds.width - startBounds.width));
     const nextTop = clamp(Math.round(startBounds.top + deltaY), 0, Math.max(0, fullBounds.height - startBounds.height));
-    cropDraftBounds = {
+    setManualCropBounds({
       left: nextLeft,
       top: nextTop,
       width: startBounds.width,
       height: startBounds.height
-    };
-    renderCropSelectionBox();
+    });
+    return;
+  }
+
+  if (ratio) {
+    setManualCropBounds(resizeCropBoundsWithRatio(startBounds, cropInteractionHandle, deltaX, deltaY, ratio));
     return;
   }
 
@@ -740,11 +764,10 @@ function updateCropInteraction(clientX, clientY) {
     nextBottom = clamp(Math.round(startBounds.top + startBounds.height + deltaY), nextTop + CROP_MIN_SIZE, fullBounds.height);
   }
 
-  cropDraftBounds = {
+  setManualCropBounds({
     left: nextLeft,
     top: nextTop,
     width: nextRight - nextLeft,
     height: nextBottom - nextTop
-  };
-  renderCropSelectionBox();
+  });
 }

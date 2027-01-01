@@ -50,6 +50,7 @@ const mirrorVerticalButton = document.getElementById('mirror-vertical');
 const zoomSelectButton = document.getElementById('zoom-select');
 const cropAutoButton = document.getElementById('crop-auto');
 const cropSensitivityInput = document.getElementById('crop-sensitivity');
+const cropRatioSelect = document.getElementById('crop-ratio');
 const cropApplyButton = document.getElementById('crop-apply');
 const transformUndoButton = document.getElementById('transform-undo');
 const transformRedoButton = document.getElementById('transform-redo');
@@ -121,6 +122,7 @@ const AUTO_CROP_EDGE_BLUR_PX = 3;
 const AUTO_CROP_COLOR_SAMPLE_COUNT = 101;
 const AUTO_CROP_MIN_CONTENT_SIZE = 4;
 const CROP_MIN_SIZE = 4;
+const CROP_RATIO_STORAGE_KEY = 'imageDetails.cropRatio';
 const CROP_DRAW_THRESHOLD_PX = 4;
 const CROP_OVERLAY_LABEL_MARGIN_PX = 5;
 
@@ -144,6 +146,8 @@ let selectionStartClientY = 0;
 let cropMode = false;
 let cropDraftBounds = null;
 let cropDefaultBounds = null;
+// Last bounds detected or set by hand. Ratios are fitted inside, so trying several ones does not shrink the selection.
+let cropRatioBaseBounds = null;
 let cropImageData = null;
 let cropDetectionFrameId = null;
 let cropInteractionPointerId = null;
