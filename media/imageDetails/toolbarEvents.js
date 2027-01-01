@@ -73,13 +73,7 @@ cropSensitivityInput?.addEventListener('input', () => {
   }
 
   autoCropColorTolerance = nextTolerance;
-  if (!cropMode) {
-    return;
-  }
-
-  cropDefaultBounds = detectAutoCropBounds() || getFullImageCropBounds();
-  cropDraftBounds = normalizeCropBounds(cropDefaultBounds);
-  updateCropModeUi();
+  scheduleCropDetection();
 });
 
 cropSensitivityInput?.addEventListener('change', () => {

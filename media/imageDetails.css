@@ -983,6 +983,7 @@ th {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4), 0 0 14px rgba(var(--toolbar-green-accent-rgb), 0.45);
 }
 
+.crop-selection-message,
 .crop-selection-dimension,
 .crop-selection-coordinate {
   position: absolute;
@@ -994,6 +995,12 @@ th {
   letter-spacing: 0.02em;
   pointer-events: none;
   white-space: nowrap;
+}
+
+.crop-selection-message {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .crop-selection-dimension {

@@ -260,6 +260,73 @@ test('the crop selection is drawn, kept and applied as expected', options, async
   });
 });
 
+test('borders are detected on each side separately', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
+    const shown = document.getElementById('preview-image');
+    const message = document.getElementById('crop-selection-message');
+    const slider = document.getElementById('crop-sensitivity');
+    // Content is noise, or flat bands that must not be mistaken for borders once the real one is removed.
+    const detect = async (borders, { flatContent = false } = {}) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 120;
+      canvas.height = 80;
+      const context = canvas.getContext('2d');
+      for (let y = 0; y < 80; y += 1) {
+        for (let x = 0; x < 120; x += 1) {
+          context.fillStyle = flatContent ? `hsl(${Math.floor(y / 10) * 90} 80% 50%)` : `hsl(${(x * 97 + y * 57) % 360} 80% 50%)`;
+          context.fillRect(x, y, 1, 1);
+        }
+      }
+      for (const [color, ...area] of borders) {
+        context.clearRect(...area);
+        context.fillStyle = color;
+        context.fillRect(...area);
+      }
+      shown.src = canvas.toDataURL();
+      await new Promise((resolve) => shown.addEventListener('load', resolve, { once: true }));
+      document.getElementById('crop-auto').click();
+      const state = [...Object.values(cropDraftBounds), !message.classList.contains('is-hidden')];
+      setCropMode(false);
+      return state;
+    };
+    const states = {
+      none: await detect([]),
+      uniform: await detect([['white', 0, 0, 120, 80]]),
+      leftOnly: await detect([['white', 0, 0, 15, 80]]),
+      wideLeft: await detect([['white', 0, 0, 90, 80]]),
+      twoColors: await detect([['black', 0, 0, 120, 8], ['white', 0, 0, 15, 80]]),
+      allSides: await detect([['white', 0, 0, 120, 8], ['white', 0, 70, 120, 10], ['white', 0, 0, 15, 80], ['white', 100, 0, 20, 80]]),
+      transparent: await detect([['transparent', 0, 60, 120, 20]]),
+      plainWall: await detect([['white', 0, 0, 15, 80], ['white', 15, 0, 20, 60]]),
+      product: await detect([['white', 0, 0, 120, 80], ['red', 50, 30, 20, 10], ['red', 58, 20, 4, 30]]),
+      flatContent: await detect([['white', 0, 0, 120, 5]], { flatContent: true })
+    };
+    // The border varies by 20 levels: only a higher sensitivity finds it.
+    states.strict = await detect([['rgb(200,200,200)', 0, 0, 120, 8], ['rgb(220,220,220)', 0, 0, 40, 8]]);
+    setCropMode(true);
+    slider.value = '24';
+    slider.dispatchEvent(new Event('input'));
+    await sleep(100);
+    states.tolerant = [...Object.values(cropDraftBounds), !message.classList.contains('is-hidden')];
+    return states;
+  });
+  assert.deepEqual(result, {
+    none: [0, 0, 120, 80, true],
+    uniform: [0, 0, 120, 80, true],
+    leftOnly: [15, 0, 105, 80, false],
+    wideLeft: [90, 0, 30, 80, false],
+    twoColors: [15, 8, 105, 72, false],
+    allSides: [15, 8, 85, 62, false],
+    transparent: [0, 0, 120, 60, false],
+    plainWall: [0, 0, 120, 80, true],
+    product: [50, 20, 20, 30, false],
+    // The last band looks like a border too, but the trimming stops after one color on each side.
+    flatContent: [0, 5, 120, 65, false],
+    strict: [0, 0, 120, 80, true],
+    tolerant: [0, 8, 120, 72, false]
+  });
+});
+
 test('side-by-side comparison finds each difference', options, async () => {
   const labels = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, runWorkers }) => {
     const preview = document.getElementById('preview-image');

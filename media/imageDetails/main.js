@@ -148,6 +148,7 @@ image?.addEventListener('load', () => {
   syncActiveIcoGalleryItemFromImage();
   syncOverviewMapSource();
   refreshPipetteImageBuffer();
+  cropImageData = null;
   cropDraftBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
   cropDefaultBounds = cropDefaultBounds ? normalizeCropBounds(cropDefaultBounds) : null;
   scheduleInitialViewModeDecision();

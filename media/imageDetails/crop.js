@@ -3,147 +3,177 @@
  */
 
 /**
- * Returns the RGBA channels for a pixel within a linear pixel buffer.
+ * Returns the pixels of the displayed image, read once per crop session because this is slow on large images.
  *
- * @param {Uint8ClampedArray} pixelData Source pixel data.
- * @param {number} imageWidth Image width in pixels.
- * @param {number} x Pixel X coordinate.
- * @param {number} y Pixel Y coordinate.
- * @returns {[number, number, number, number]} RGBA tuple.
+ * @returns {ImageData | null} Image pixels, or null when unavailable.
  */
-function getRgbaAt(pixelData, imageWidth, x, y) {
-  const offset = (y * imageWidth + x) * 4;
-  return [
-    pixelData[offset],
-    pixelData[offset + 1],
-    pixelData[offset + 2],
-    pixelData[offset + 3]
-  ];
+function getCropImageData() {
+  if (!cropImageData && image && image.naturalWidth > 0 && image.naturalHeight > 0) {
+    refreshPipetteImageBuffer();
+    cropImageData = ensurePipetteBufferContext()?.getImageData(0, 0, image.naturalWidth, image.naturalHeight) ?? null;
+  }
+
+  return cropImageData;
 }
 
 /**
- * Returns whether two RGBA colors are similar enough to be treated as the same border color.
+ * Locates the outermost pixel line of one side of a rectangle.
  *
- * @param {[number, number, number, number]} colorA First RGBA tuple.
- * @param {[number, number, number, number]} colorB Second RGBA tuple.
- * @param {number} tolerance Allowed absolute delta per channel.
- * @returns {boolean} True when both colors are within tolerance.
+ * @param {{ left: number; top: number; right: number; bottom: number }} rect Rectangle with exclusive right and bottom.
+ * @param {'left' | 'top' | 'right' | 'bottom'} side Side to read.
+ * @param {number} imageWidth Image width in pixels.
+ * @returns {{ offset: number; step: number; length: number }} First byte, bytes between two pixels and pixel count.
  */
-function areRgbaColorsSimilar(colorA, colorB, tolerance) {
-  return Math.abs(colorA[0] - colorB[0]) <= tolerance
-    && Math.abs(colorA[1] - colorB[1]) <= tolerance
-    && Math.abs(colorA[2] - colorB[2]) <= tolerance
-    && Math.abs(colorA[3] - colorB[3]) <= tolerance;
+function getBorderLine(rect, side, imageWidth) {
+  const isRow = side === 'top' || side === 'bottom';
+  const x = side === 'right' ? rect.right - 1 : rect.left;
+  const y = side === 'bottom' ? rect.bottom - 1 : rect.top;
+  return {
+    offset: (y * imageWidth + x) * 4,
+    step: isRow ? 4 : imageWidth * 4,
+    length: isRow ? rect.right - rect.left : rect.bottom - rect.top
+  };
 }
 
 /**
- * Returns whether most pixels in a row match the reference border color.
+ * Returns the median color of a pixel line, which ignores isolated marks and compression noise.
  *
- * @param {Uint8ClampedArray} pixelData Source pixel data.
- * @param {number} imageWidth Image width in pixels.
- * @param {number} rowIndex Row index to inspect.
- * @param {[number, number, number, number]} borderColor Reference border color.
- * @returns {boolean} True when the row behaves like a uniform border row.
+ * @param {Uint8ClampedArray} pixelData Image pixels.
+ * @param {{ offset: number; step: number; length: number }} line Pixel line.
+ * @returns {number[]} RGBA color.
  */
-function isUniformBorderRow(pixelData, imageWidth, rowIndex, borderColor) {
-  let matchingPixels = 0;
+function getMedianLineColor(pixelData, line) {
+  const sampleCount = Math.min(line.length, AUTO_CROP_COLOR_SAMPLE_COUNT);
+  return [0, 1, 2, 3].map((channel) => {
+    const values = Array.from({ length: sampleCount }, (_, index) => (
+      pixelData[line.offset + Math.floor((index * line.length) / sampleCount) * line.step + channel]
+    ));
+    return values.sort((a, b) => a - b)[sampleCount >> 1];
+  });
+}
 
-  for (let x = 0; x < imageWidth; x += 1) {
-    if (areRgbaColorsSimilar(getRgbaAt(pixelData, imageWidth, x, rowIndex), borderColor, autoCropColorTolerance)) {
-      matchingPixels += 1;
+/**
+ * Returns whether enough pixels of a line match a border color.
+ *
+ * @param {Uint8ClampedArray} pixelData Image pixels.
+ * @param {{ offset: number; step: number; length: number }} line Pixel line.
+ * @param {number[]} color RGBA border color.
+ * @param {number} [matchRatio] Share of the pixels that must match.
+ * @returns {boolean} True when the line matches the color.
+ */
+function isBorderLine(pixelData, line, color, matchRatio = AUTO_CROP_BORDER_MATCH_RATIO) {
+  const [red, green, blue, alpha] = color;
+  const tolerance = autoCropColorTolerance;
+  let allowedMismatches = Math.floor(line.length * (1 - matchRatio));
+
+  for (let index = 0, offset = line.offset; index < line.length; index += 1, offset += line.step) {
+    if (Math.abs(pixelData[offset] - red) > tolerance
+      || Math.abs(pixelData[offset + 1] - green) > tolerance
+      || Math.abs(pixelData[offset + 2] - blue) > tolerance
+      || Math.abs(pixelData[offset + 3] - alpha) > tolerance) {
+      allowedMismatches -= 1;
+      if (allowedMismatches < 0) {
+        return false;
+      }
     }
   }
 
-  return matchingPixels / imageWidth >= AUTO_CROP_BORDER_MATCH_RATIO;
+  return true;
 }
 
 /**
- * Returns whether most pixels in a column match the reference border color.
+ * Returns whether the color changes abruptly after a border, unlike a plain wall or sky that fades into the picture.
  *
- * @param {Uint8ClampedArray} pixelData Source pixel data.
- * @param {number} imageWidth Image width in pixels.
- * @param {number} imageHeight Image height in pixels.
- * @param {number} columnIndex Column index to inspect.
- * @param {[number, number, number, number]} borderColor Reference border color.
- * @returns {boolean} True when the column behaves like a uniform border column.
+ * @param {ImageData} imageData Image pixels.
+ * @param {{ left: number; top: number; right: number; bottom: number }} rect Rectangle left after trimming the border.
+ * @param {'left' | 'top' | 'right' | 'bottom'} side Trimmed side.
+ * @param {number[]} color RGBA border color.
+ * @returns {boolean} True when the border ends with a sharp edge.
  */
-function isUniformBorderColumn(pixelData, imageWidth, imageHeight, columnIndex, borderColor) {
-  let matchingPixels = 0;
-
-  for (let y = 0; y < imageHeight; y += 1) {
-    if (areRgbaColorsSimilar(getRgbaAt(pixelData, imageWidth, columnIndex, y), borderColor, autoCropColorTolerance)) {
-      matchingPixels += 1;
-    }
-  }
-
-  return matchingPixels / imageHeight >= AUTO_CROP_BORDER_MATCH_RATIO;
+function hasSharpBorderEdge(imageData, rect, side, color) {
+  // The first pixels are skipped because compression and resizing blur the edge.
+  const depth = side === 'top' || side === 'left' ? AUTO_CROP_EDGE_BLUR_PX : -AUTO_CROP_EDGE_BLUR_PX;
+  const line = getBorderLine({ ...rect, [side]: rect[side] + depth }, side, imageData.width);
+  return !isBorderLine(imageData.data, line, color, AUTO_CROP_SHARP_EDGE_MATCH_RATIO);
 }
 
 /**
- * Detects an auto-crop rectangle by trimming a near-uniform border color from every side.
+ * Detects an auto-crop rectangle by trimming a near-uniform border from each side, whatever the other sides look like.
+ * A border that does not surround the image must end with a sharp edge.
  *
  * @returns {{ left: number; top: number; width: number; height: number } | null} Crop bounds, or null when no border is detected.
  */
 function detectAutoCropBounds() {
-  if (!image || image.naturalWidth < 3 || image.naturalHeight < 3) {
+  const imageData = getCropImageData();
+  if (!imageData) {
     return null;
   }
 
-  refreshPipetteImageBuffer();
-  const bufferContext = ensurePipetteBufferContext();
-  if (!bufferContext) {
+  const { data, width: imageWidth, height: imageHeight } = imageData;
+  const rect = { left: 0, top: 0, right: imageWidth, bottom: imageHeight };
+  // The edge check reads a few pixels further, so smaller images are left alone.
+  const hasContent = () => rect.right - rect.left >= AUTO_CROP_MIN_CONTENT_SIZE
+    && rect.bottom - rect.top >= AUTO_CROP_MIN_CONTENT_SIZE;
+  const cornerLines = [0, imageWidth - 1, (imageHeight - 1) * imageWidth, imageHeight * imageWidth - 1]
+    .map((pixelIndex) => ({ offset: pixelIndex * 4, step: 4, length: 1 }));
+  // Each side keeps its first border color, so that flat areas of the content are not trimmed in turn.
+  const borderColors = {};
+  let hasTrimmed = true;
+
+  // Trimming one side can uncover the border of another one when their colors differ.
+  while (hasTrimmed) {
+    hasTrimmed = false;
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      const start = rect[side];
+      const color = borderColors[side] ?? getMedianLineColor(data, getBorderLine(rect, side, imageWidth));
+      while (hasContent() && isBorderLine(data, getBorderLine(rect, side, imageWidth), color)) {
+        rect[side] += side === 'top' || side === 'left' ? 1 : -1;
+      }
+
+      if (!hasContent()) {
+        // What is left is uniform: there is no content to keep.
+        return null;
+      }
+
+      if (rect[side] === start) {
+        continue;
+      }
+
+      const surroundsImage = cornerLines.every((corner) => isBorderLine(data, corner, color));
+      if (surroundsImage || hasSharpBorderEdge(imageData, rect, side, color)) {
+        borderColors[side] = color;
+        hasTrimmed = true;
+      } else {
+        rect[side] = start;
+      }
+    }
+  }
+
+  if (Object.keys(borderColors).length === 0) {
     return null;
   }
 
-  const imageWidth = image.naturalWidth;
-  const imageHeight = image.naturalHeight;
-  const pixelData = bufferContext.getImageData(0, 0, imageWidth, imageHeight).data;
-  const borderReference = getRgbaAt(pixelData, imageWidth, 0, 0);
-  const cornerPixels = [
-    getRgbaAt(pixelData, imageWidth, imageWidth - 1, 0),
-    getRgbaAt(pixelData, imageWidth, 0, imageHeight - 1),
-    getRgbaAt(pixelData, imageWidth, imageWidth - 1, imageHeight - 1)
-  ];
+  return { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top };
+}
 
-  if (!cornerPixels.every((cornerPixel) => areRgbaColorsSimilar(borderReference, cornerPixel, autoCropColorTolerance))) {
-    return null;
+/**
+ * Detects the borders again after a sensitivity change, at most once per displayed frame.
+ */
+function scheduleCropDetection() {
+  if (cropDetectionFrameId !== null) {
+    return;
   }
 
-  const maxHorizontalTrim = Math.floor(imageWidth * AUTO_CROP_MAX_TRIM_RATIO);
-  const maxVerticalTrim = Math.floor(imageHeight * AUTO_CROP_MAX_TRIM_RATIO);
-  let top = 0;
-  let bottom = imageHeight - 1;
-  let left = 0;
-  let right = imageWidth - 1;
+  cropDetectionFrameId = requestAnimationFrame(() => {
+    cropDetectionFrameId = null;
+    if (!cropMode) {
+      return;
+    }
 
-  while (top < maxVerticalTrim && isUniformBorderRow(pixelData, imageWidth, top, borderReference)) {
-    top += 1;
-  }
-
-  while (imageHeight - 1 - bottom < maxVerticalTrim && isUniformBorderRow(pixelData, imageWidth, bottom, borderReference)) {
-    bottom -= 1;
-  }
-
-  while (left < maxHorizontalTrim && isUniformBorderColumn(pixelData, imageWidth, imageHeight, left, borderReference)) {
-    left += 1;
-  }
-
-  while (imageWidth - 1 - right < maxHorizontalTrim && isUniformBorderColumn(pixelData, imageWidth, imageHeight, right, borderReference)) {
-    right -= 1;
-  }
-
-  const hasDetectedBorder = top > 0 || bottom < imageHeight - 1 || left > 0 || right < imageWidth - 1;
-  if (!hasDetectedBorder) {
-    return null;
-  }
-
-  const cropWidth = right - left + 1;
-  const cropHeight = bottom - top + 1;
-  if (cropWidth < AUTO_CROP_MIN_CONTENT_SIZE || cropHeight < AUTO_CROP_MIN_CONTENT_SIZE) {
-    return null;
-  }
-
-  return { left, top, width: cropWidth, height: cropHeight };
+    cropDefaultBounds = detectAutoCropBounds() || getFullImageCropBounds();
+    cropDraftBounds = normalizeCropBounds(cropDefaultBounds);
+    updateCropModeUi();
+  });
 }
 
 /**
@@ -449,7 +479,9 @@ function renderCropSelectionBox() {
   cropSelectionBox.style.width = `${String(Math.round(width))}px`;
   cropSelectionBox.style.height = `${String(Math.round(height))}px`;
   cropSelectionBox.classList.toggle('is-dragging', cropInteractionPointerId !== null);
-  cropSelectionBox.classList.toggle('is-full-image', isFullImageCrop(normalizedBounds));
+  const isFullImage = isFullImageCrop(normalizedBounds);
+  cropSelectionBox.classList.toggle('is-full-image', isFullImage);
+  cropSelectionMessage?.classList.toggle('is-hidden', !isFullImage || !isFullImageCrop(cropDefaultBounds));
   cropSelectionBox.classList.remove('is-hidden');
   updateCropSelectionOverlayPlacement(width, height);
 }
@@ -520,6 +552,7 @@ function setCropMode(isEnabled, initialBounds = null) {
     cropMode = false;
     cropDraftBounds = null;
     cropDefaultBounds = null;
+    cropImageData = null;
     endCropInteraction();
   }
 

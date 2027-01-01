@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Changed
+- Crop: borders are now detected on each side separately, so a border on a single side or borders of different colors are found.
+- Crop: a message now tells when no border is detected.
+- Crop: the border detection sensitivity slider is now smoother on large images.
+
 ### Fixed
 - Crop: dragging on the image now draws a selection right away, even when the initial selection covers the whole image.
 - Crop: a simple click outside the selection no longer replaces it with a tiny one.

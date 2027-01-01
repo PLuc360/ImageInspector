@@ -77,6 +77,7 @@ const compareDiffOverlay = document.getElementById('compare-diff-overlay');
 const compareDiffOverlaySecondary = document.getElementById('compare-diff-overlay-secondary');
 const zoomSelectionBox = document.getElementById('zoom-selection-box');
 const cropSelectionBox = document.getElementById('crop-selection-box');
+const cropSelectionMessage = document.getElementById('crop-selection-message');
 const cropSelectionDimension = document.getElementById('crop-selection-dimension');
 const cropSelectionCoordinateNorthWest = document.getElementById('crop-selection-coordinate-nw');
 const cropSelectionCoordinateNorthEast = document.getElementById('crop-selection-coordinate-ne');
@@ -115,7 +116,9 @@ let autoCropColorTolerance = cropSensitivityInput instanceof HTMLInputElement &&
   ? Number(cropSensitivityInput.value)
   : AUTO_CROP_BORDER_COLOR_TOLERANCE;
 const AUTO_CROP_BORDER_MATCH_RATIO = 0.995;
-const AUTO_CROP_MAX_TRIM_RATIO = 0.45;
+const AUTO_CROP_SHARP_EDGE_MATCH_RATIO = 0.5;
+const AUTO_CROP_EDGE_BLUR_PX = 3;
+const AUTO_CROP_COLOR_SAMPLE_COUNT = 101;
 const AUTO_CROP_MIN_CONTENT_SIZE = 4;
 const CROP_MIN_SIZE = 4;
 const CROP_DRAW_THRESHOLD_PX = 4;
@@ -141,6 +144,8 @@ let selectionStartClientY = 0;
 let cropMode = false;
 let cropDraftBounds = null;
 let cropDefaultBounds = null;
+let cropImageData = null;
+let cropDetectionFrameId = null;
 let cropInteractionPointerId = null;
 let cropInteractionKind = '';
 let cropInteractionHandle = '';
