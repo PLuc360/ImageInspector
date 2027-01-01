@@ -18,6 +18,7 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Automatic refresh of folder galleries when images are added, modified, renamed or removed
 - User customization options (toolbar position, accent color, loupe settings)
 - Gallery view for browsing images in a folder
+- Search for identical images in a folder, with cleanup of the copies
 
 ## Supported formats
 
@@ -131,6 +132,15 @@ Right-click an image in Image Details or in the gallery to:
 
 With several images selected, the gallery menu copies their paths or deletes them.
 
+### Duplicate search
+
+The duplicate button of the gallery lists the files with exactly the same content. Resized or recompressed images are not detected.
+
+- One file is kept in each group, marked with a check: the oldest one, then the one with the shortest name. Click another name to keep it instead.
+- Click a group, or use the Up/Down arrows, to select its copies in the gallery. The kept file is never selected.
+- The trash buttons move the copies of one group, or of all groups, to the trash after a confirmation
+- The list follows the files added, modified or removed in the folder
+
 ### Editing tools
 
 - Rotate left/right by 90 degrees from the toolbar
@@ -205,7 +215,7 @@ Available user settings:
 - src/imageDetailsEditor.ts
   - Image Details editor, saved edits and navigation (history in src/editHistory.ts, file writes in src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate detection in src/duplicateScan.ts, change detection in src/folderWatcher.ts)
+  - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate search in src/duplicatePanel.ts and src/duplicateScan.ts, change detection in src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Metadata extraction via sharp, EXIF reading, previews and thumbnails
 - src/imageEditing.ts
@@ -319,6 +329,7 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
 - Paramètres de personnalisation (position toolbar, couleur d'accent, réglages de loupe)
 - Galerie de navigation pour les images d'un même dossier
+- Recherche des images identiques d'un dossier, avec nettoyage des copies
 
 ## Formats supportés
 
@@ -432,6 +443,15 @@ Un clic droit sur une image, dans Image Details ou dans la galerie, permet de:
 
 Avec plusieurs images sélectionnées, le menu de la galerie copie leurs chemins ou les supprime.
 
+### Recherche de doublons
+
+Le bouton doublons de la galerie liste les fichiers au contenu strictement identique. Les images redimensionnées ou recompressées ne sont pas détectées.
+
+- Un fichier est conservé dans chaque groupe, marqué d'une coche: le plus ancien, puis celui au nom le plus court. Cliquer sur un autre nom pour le conserver à la place.
+- Cliquer sur un groupe, ou utiliser les flèches haut/bas, pour sélectionner ses copies dans la galerie. Le fichier conservé n'est jamais sélectionné.
+- Les boutons corbeille mettent à la corbeille les copies d'un groupe, ou de tous les groupes, après confirmation
+- La liste suit les fichiers ajoutés, modifiés ou supprimés dans le dossier
+
 ### Outils d'édition
 
 - Rotation gauche/droite par pas de 90° depuis la toolbar
@@ -506,7 +526,7 @@ Paramètres utilisateur disponibles:
 - src/imageDetailsEditor.ts
   - Éditeur Image Details, éditions enregistrées et navigation (historique dans src/editHistory.ts, écriture des fichiers dans src/fileWriting.ts)
 - src/folderGalleryPanel.ts
-  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, détection des doublons dans src/duplicateScan.ts, détection des changements dans src/folderWatcher.ts)
+  - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, recherche de doublons dans src/duplicatePanel.ts et src/duplicateScan.ts, détection des changements dans src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Lecture des métadonnées via sharp, lecture EXIF, aperçus et miniatures
 - src/imageEditing.ts

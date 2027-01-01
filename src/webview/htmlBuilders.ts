@@ -26,6 +26,9 @@ const IMAGE_DETAILS_SCRIPTS = [
   'main'
 ];
 
+/** Trash icon of the gallery and duplicate panels. */
+const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 3.5h6l.55 1.5H17a.75.75 0 0 1 0 1.5h-.7l-.62 8.03A2 2 0 0 1 13.69 16H6.31a2 2 0 0 1-1.99-1.47L3.7 6.5H3a.75.75 0 0 1 0-1.5h3.45L7 3.5zM8 3.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 8v4.5M12 8v4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+
 /**
  * Generates a CSP nonce for webview scripts.
  *
@@ -681,10 +684,7 @@ export function buildFolderGalleryWebview(
           disabled
         >
           <span class="gallery-delete-button-icon" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M7 3.5h6l.55 1.5H17a.75.75 0 0 1 0 1.5h-.7l-.62 8.03A2 2 0 0 1 13.69 16H6.31a2 2 0 0 1-1.99-1.47L3.7 6.5H3a.75.75 0 0 1 0-1.5h3.45L7 3.5zM8 3.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M8 8v4.5M12 8v4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-            </svg>
+            ${TRASH_ICON}
           </span>
           <span id="gallery-selection-count" class="gallery-delete-button-count" aria-live="polite">0</span>
         </button>
@@ -773,9 +773,9 @@ export function buildDuplicateResultsWebview(
 >
   <header class="gallery-header" aria-label="Duplicate search toolbar">
     <div class="gallery-summary">
-      <div id="duplicate-search-status" class="gallery-count" aria-live="polite">Not scanned</div>
+      <div id="duplicate-search-status" class="gallery-count" aria-live="polite" hidden></div>
       <div id="duplicate-search-progress" class="gallery-load-progress" hidden aria-live="polite">
-        <span id="duplicate-search-progress-label" class="gallery-load-progress-label">Scanning files... 0%</span>
+        <span id="duplicate-search-progress-label" class="gallery-load-progress-label">Comparing files... 0%</span>
         <div id="duplicate-search-progress-track" class="gallery-load-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Duplicate search progress">
           <div id="duplicate-search-progress-bar" class="gallery-load-progress-bar" style="width:0%"></div>
         </div>
@@ -783,8 +783,12 @@ export function buildDuplicateResultsWebview(
     </div>
     <div class="gallery-toolbar-actions">
       <button id="duplicate-search-run-button" class="gallery-toolbar-button" type="button" aria-label="Search duplicates" title="Search duplicates">
-        <span aria-hidden="true">⟳</span>
-        <span>Scan</span>
+        <span id="duplicate-search-run-icon" aria-hidden="true">⟳</span>
+        <span id="duplicate-search-run-label">Scan</span>
+      </button>
+      <button id="duplicate-delete-all-button" class="gallery-toolbar-button" type="button" aria-label="Delete all copies, keeping one file per group" title="Delete all copies, keeping one file per group" disabled>
+        <span class="gallery-delete-button-icon" aria-hidden="true">${TRASH_ICON}</span>
+        <span id="duplicate-copy-count" class="gallery-delete-button-count">0</span>
       </button>
       <div class="duplicate-nav" role="group" aria-label="Files of the selected group">
         <button id="duplicate-nav-prev-button" class="gallery-toolbar-button" type="button" aria-label="Show the previous file of the group" title="Show the previous file of the group" disabled>
@@ -799,6 +803,13 @@ export function buildDuplicateResultsWebview(
   </header>
 
   <main id="duplicate-groups-list" class="duplicate-groups-list" role="list" aria-label="Duplicate groups"></main>
+
+  <template id="duplicate-delete-template">
+    <button class="gallery-toolbar-button duplicate-group-delete" type="button">
+      <span class="gallery-delete-button-icon" aria-hidden="true">${TRASH_ICON}</span>
+      <span class="gallery-delete-button-count"></span>
+    </button>
+  </template>
 
   <script src="${escapeHtml(scriptUri.toString())}" nonce="${nonce}"></script>
 </body>

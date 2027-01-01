@@ -75,7 +75,7 @@ function createPanel() {
 function activateExtension(storageDirectory) {
   const state = {
     commands: {}, provider: undefined, galleryPanel: undefined, settings: {}, deletions: [], trashAvailable: true, warningAnswer: undefined,
-    fileWatchers: new Set(), openedPanels: [], clipboard: '', newName: undefined
+    fileWatchers: new Set(), openedPanels: [], clipboard: '', newName: undefined, warnings: []
   };
   const vscode = {
     Uri,
@@ -102,7 +102,10 @@ function activateExtension(storageDirectory) {
         state.galleryPanel.webview.options = options;
         return state.galleryPanel;
       },
-      showWarningMessage: async () => state.warningAnswer,
+      showWarningMessage: async (message, options) => {
+        state.warnings.push([message, options?.detail]);
+        return state.warningAnswer;
+      },
       showErrorMessage: async () => undefined,
       showInformationMessage: async () => undefined,
       setStatusBarMessage: () => disposable,

@@ -5,17 +5,25 @@ import * as fs from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { processWithConcurrencyLimit } from './concurrency';
 import type { GalleryImageMeta } from './galleryCache';
-import { compareFileNames } from './imageFiles';
+import { compareFileNames, getFileVersionInfo } from './imageFiles';
 
-export interface DuplicateGroupMessage {
+export interface DuplicateGroup {
   thumbnailSrc: string;
   fileNames: string[];
   filePaths: string[];
-  fileCount: number;
-  /** Size in bytes, or 0 while the metadata is loading. */
+  /** File that stays when the copies are deleted. */
+  keptPath: string;
+  /** Size of each file in bytes. */
   size: number;
   width: number;
   height: number;
+}
+
+/** Hash of a file, valid while its size and modification date do not change. */
+export interface KnownFileHash {
+  size: number;
+  mtimeMs: number;
+  hash: string;
 }
 
 /**
@@ -24,58 +32,105 @@ export interface DuplicateGroupMessage {
  * Files are first grouped by size, then only files sharing their size are hashed.
  *
  * @param images Gallery images to compare.
+ * @param knownHashes Hashes by file path. Reused, and completed with the new ones.
  * @param isCancelled Returns whether the scan must stop.
  * @param onProgress Called with the number of hashed files and the number of files to hash.
- * @returns Groups sorted by file name, and the number of hashed files.
+ * @returns Groups sorted by file name.
  */
 export async function findDuplicateGroups(
   images: readonly GalleryImageMeta[],
+  knownHashes: Map<string, KnownFileHash>,
   isCancelled: () => boolean,
-  onProgress: (completed: number, total: number) => Promise<void>
-): Promise<{ groups: DuplicateGroupMessage[]; hashedFileCount: number }> {
+  onProgress: (completed: number, total: number) => void
+): Promise<DuplicateGroup[]> {
   const sizes = await Promise.all(images.map((image) => getImageFileSize(image)));
   const imagesBySize = groupBy(images, (_image, index) => sizes[index]);
   imagesBySize.delete(0);
-  const candidates = Array.from(imagesBySize.values()).filter((group) => group.length > 1).flat();
-  if (candidates.length === 0) {
-    return { groups: [], hashedFileCount: 0 };
-  }
+  const candidates = Array.from(imagesBySize).flatMap(([size, group]) => (
+    group.length > 1 ? group.map((image) => ({ image, size })) : []
+  ));
 
-  await onProgress(0, candidates.length);
-  const hashes: string[] = candidates.map(() => '');
+  const isKnown = ({ image, size }: { image: GalleryImageMeta; size: number }): boolean => {
+    const known = knownHashes.get(image.filePath);
+    return known?.size === size && known.mtimeMs === image.mtimeMs;
+  };
+  const unknownCandidates = candidates.filter((candidate) => !isKnown(candidate));
   let completed = 0;
-  await processWithConcurrencyLimit(candidates, 4, async (candidate, index) => {
+  await processWithConcurrencyLimit(unknownCandidates, 4, async ({ image, size }) => {
     if (isCancelled()) {
       return;
     }
 
     try {
-      hashes[index] = createHash('sha1').update(await fs.readFile(candidate.filePath)).digest('hex');
+      const hash = createHash('sha1').update(await fs.readFile(image.filePath)).digest('hex');
+      knownHashes.set(image.filePath, { size, mtimeMs: image.mtimeMs, hash });
     } catch {
       // Ignore unreadable files and continue the scan.
+      knownHashes.delete(image.filePath);
     }
 
     completed += 1;
-    if (completed % 4 === 0 || completed >= candidates.length) {
-      await onProgress(completed, candidates.length);
-    }
+    onProgress(completed, unknownCandidates.length);
   });
 
-  const imagesByHash = groupBy(candidates, (_candidate, index) => hashes[index]);
-  imagesByHash.delete('');
-  const groups = Array.from(imagesByHash.values())
+  const candidatesByHash = groupBy(candidates.filter(isKnown), ({ image }) => knownHashes.get(image.filePath)?.hash);
+  return Array.from(candidatesByHash.values())
     .filter((group) => group.length > 1)
-    .sort((left, right) => compareFileNames(left[0].name, right[0].name))
-    .map((group) => ({
-      thumbnailSrc: group[0].thumbUrl || '',
-      fileNames: group.map((image) => image.name),
-      filePaths: group.map((image) => image.filePath),
-      fileCount: group.length,
-      size: group[0].size,
-      width: group[0].width,
-      height: group[0].height
-    }));
-  return { groups, hashedFileCount: candidates.length };
+    .sort((left, right) => compareFileNames(left[0].image.name, right[0].image.name))
+    .map((group) => {
+      const groupImages = group.map(({ image }) => image);
+      return {
+        thumbnailSrc: groupImages[0].thumbUrl || '',
+        fileNames: groupImages.map((image) => image.name),
+        filePaths: groupImages.map((image) => image.filePath),
+        keptPath: findLikelyOriginal(groupImages).filePath,
+        size: group[0].size,
+        width: groupImages[0].width,
+        height: groupImages[0].height
+      };
+    });
+}
+
+/**
+ * Lists the copies that are still identical to the kept file of their group.
+ *
+ * Files modified since the scan no longer match their known hash, and are left out.
+ *
+ * @param group Duplicate group.
+ * @param knownHashes Hashes by file path.
+ * @returns Paths of the copies that can be deleted.
+ */
+export async function findDeletableCopies(
+  group: DuplicateGroup,
+  knownHashes: ReadonlyMap<string, KnownFileHash>
+): Promise<string[]> {
+  const getCurrentHash = async (filePath: string): Promise<string | undefined> => {
+    const known = knownHashes.get(filePath);
+    const version = await getFileVersionInfo(filePath).catch(() => undefined);
+    return known && version?.sizeBytes === known.size && version.mtimeMs === known.mtimeMs ? known.hash : undefined;
+  };
+
+  const keptHash = await getCurrentHash(group.keptPath);
+  const deletablePaths: string[] = [];
+  for (const filePath of group.filePaths) {
+    if (filePath !== group.keptPath && keptHash !== undefined && await getCurrentHash(filePath) === keptHash) {
+      deletablePaths.push(filePath);
+    }
+  }
+  return deletablePaths;
+}
+
+/**
+ * Finds the file that is most likely the original: the oldest one, then the one with the shortest
+ * name, because copies often keep the date and get a longer name.
+ *
+ * @param images Identical images.
+ * @returns Image to keep.
+ */
+function findLikelyOriginal(images: readonly GalleryImageMeta[]): GalleryImageMeta {
+  return images.reduce((best, image) => (
+    (image.mtimeMs - best.mtimeMs || image.name.length - best.name.length) < 0 ? image : best
+  ));
 }
 
 /**

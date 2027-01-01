@@ -4,7 +4,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { getGalleryMetadataLoadConcurrency, processWithConcurrencyLimit } from './concurrency';
-import { type DuplicateGroupMessage, findDuplicateGroups } from './duplicateScan';
+import { DuplicatePanel } from './duplicatePanel';
 import { watchFolderImages } from './folderWatcher';
 import {
   type GalleryImageMeta,
@@ -28,7 +28,6 @@ import { getWebviewImageSource } from './imageSources';
 import { getImageInspectorSettings, type ImageInspectorSettings } from './settings';
 import { getSharp } from './sharpLoader';
 import {
-  buildDuplicateResultsWebview,
   buildErrorWebview,
   buildFolderGalleryLoadingWebview,
   buildFolderGalleryWebview
@@ -54,7 +53,7 @@ export class ImageFolderGalleryPanel {
   private readonly extensionUri: vscode.Uri;
   private readonly imageFiles: GalleryImageMeta[];
   private readonly panelDisposables: vscode.Disposable[] = [];
-  private duplicateResultsPanel: vscode.WebviewPanel | undefined;
+  private readonly duplicatePanel: DuplicatePanel;
   private isDisposed = false;
   /** Incremented when `imageFiles` changes, so the webview can tell whether its copy is current. */
   private imagesRevision = 0;
@@ -65,16 +64,6 @@ export class ImageFolderGalleryPanel {
   /** Reported images waiting for the next folder synchronization. */
   private reportedPaths = new Set<string>();
   private refreshGeneration = 0;
-  private duplicateScanGeneration = 0;
-  private duplicateScanRunning = false;
-  private duplicateScanProgress: { active: boolean; completed: number; total: number; label: string } = {
-    active: false,
-    completed: 0,
-    total: 0,
-    label: 'Scanning files...'
-  };
-  private duplicateScanStatus = 'Not scanned';
-  private duplicateGroups: DuplicateGroupMessage[] = [];
 
   /**
    * Opens or reveals the gallery panel for the given folder.
@@ -183,15 +172,30 @@ export class ImageFolderGalleryPanel {
       return (await deleteImageFiles([filePath])).length === 0;
     }
 
-    gallery.pendingDeletions.add(filePath);
-    await gallery.updateImageList([filePath], []);
-    const failedImages = await gallery.deleteFiles([image]);
-    gallery.pendingDeletions.delete(filePath);
-    if (failedImages.length > 0 && !gallery.isDisposed) {
-      await gallery.updateImageList([], failedImages);
+    const failedImages = await gallery.deleteHostImages([image]);
+    return failedImages.length === 0;
+  }
+
+  /**
+   * Deletes images at the request of the host: unlike the webview deletions, they are still displayed.
+   *
+   * @param images Gallery images to delete.
+   * @returns Images that still exist.
+   */
+  private async deleteHostImages(images: readonly GalleryImageMeta[]): Promise<GalleryImageMeta[]> {
+    for (const { filePath } of images) {
+      this.pendingDeletions.add(filePath);
+    }
+    await this.updateImageList(images.map(({ filePath }) => filePath), []);
+    const failedImages = await this.deleteFiles(images);
+    for (const { filePath } of images) {
+      this.pendingDeletions.delete(filePath);
     }
 
-    return failedImages.length === 0;
+    if (failedImages.length > 0 && !this.isDisposed) {
+      await this.updateImageList([], failedImages);
+    }
+    return failedImages;
   }
 
   /**
@@ -370,6 +374,7 @@ export class ImageFolderGalleryPanel {
       added: this.imageFiles.flatMap((image, index) => (addedImages.has(image) ? [{ index, image }] : [])),
       revision: this.imagesRevision
     });
+    this.duplicatePanel.handleImagesChanged();
 
     for (const filePath of removedPaths) {
       await removePersistedGalleryImageMeta(this.folderUri.fsPath, filePath);
@@ -489,6 +494,7 @@ export class ImageFolderGalleryPanel {
    * @param meta New image metadata.
    */
   private async updateImage(index: number, meta: GalleryImageMeta): Promise<void> {
+    this.duplicatePanel.handleImageUpdated(this.imageFiles[index], meta);
     this.imageFiles[index] = meta;
     this.imagesRevision += 1;
     await this.panel.webview.postMessage({
@@ -516,14 +522,7 @@ export class ImageFolderGalleryPanel {
       }
     });
 
-    if (this.duplicateResultsPanel) {
-      await this.duplicateResultsPanel.webview.postMessage({
-        type: 'update-settings',
-        settings: {
-          themeAccentRgb: settings.themeAccentRgb
-        }
-      });
-    }
+    this.duplicatePanel.updateSettings(settings);
   }
 
   /**
@@ -547,6 +546,7 @@ export class ImageFolderGalleryPanel {
 
     const remainingImages = this.imageFiles.filter((image) => !requestedPaths.has(image.filePath));
     this.imageFiles.splice(0, this.imageFiles.length, ...remainingImages);
+    this.duplicatePanel.handleImagesChanged();
     if (!isWebviewCurrent) {
       // A list sent meanwhile may have brought the deleted tiles back.
       void this.postImages();
@@ -569,6 +569,7 @@ export class ImageFolderGalleryPanel {
     this.imageFiles.push(...failedImages);
     this.imageFiles.sort((left, right) => compareFileNames(left.name, right.name));
     this.imagesRevision += 1;
+    this.duplicatePanel.handleImagesChanged();
     await this.postImages(true);
   }
 
@@ -590,203 +591,6 @@ export class ImageFolderGalleryPanel {
   }
 
   /**
-   * Posts a duplicate-related message to gallery and duplicate-results webviews.
-   *
-   * @param message Message payload to send.
-   */
-  private async postDuplicateMessage(message: Record<string, unknown>): Promise<void> {
-    if (this.isDisposed) {
-      return;
-    }
-
-    await this.panel.webview.postMessage(message);
-    if (this.duplicateResultsPanel) {
-      await this.duplicateResultsPanel.webview.postMessage(message);
-    }
-  }
-
-  /**
-   * Sends the current duplicate scan state snapshot to the duplicate-results panel.
-   */
-  private async postDuplicatePanelState(): Promise<void> {
-    if (!this.duplicateResultsPanel || this.isDisposed) {
-      return;
-    }
-
-    await this.duplicateResultsPanel.webview.postMessage({
-      type: 'duplicate-panel-state',
-      state: {
-        isRunning: this.duplicateScanRunning,
-        status: this.duplicateScanStatus,
-        progress: this.duplicateScanProgress,
-        groups: this.duplicateGroups
-      }
-    });
-  }
-
-  /**
-   * Opens or reveals the external duplicate-results panel.
-   */
-  private openDuplicateResultsPanel(): void {
-    if (this.duplicateResultsPanel) {
-      this.duplicateResultsPanel.reveal(vscode.ViewColumn.Beside, true);
-      void this.refreshFromSettings(getImageInspectorSettings());
-      void this.postDuplicatePanelState();
-      return;
-    }
-
-    const folderName = path.basename(this.folderUri.fsPath);
-    this.duplicateResultsPanel = vscode.window.createWebviewPanel(
-      'imageInspector.duplicateResults',
-      `Duplicates: ${folderName}`,
-      vscode.ViewColumn.Beside,
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: [
-          vscode.Uri.joinPath(this.extensionUri, 'media'),
-          vscode.Uri.file(this.folderUri.fsPath)
-        ]
-      }
-    );
-
-    const settings = getImageInspectorSettings();
-
-    this.duplicateResultsPanel.webview.html = buildDuplicateResultsWebview(
-      this.duplicateResultsPanel.webview,
-      this.folderUri.fsPath,
-      this.extensionUri,
-      {
-        themeAccentRgb: settings.themeAccentRgb
-      }
-    );
-
-    this.panelDisposables.push(this.duplicateResultsPanel.webview.onDidReceiveMessage((rawMessage: unknown) => {
-      if (!rawMessage || typeof rawMessage !== 'object' || !('type' in rawMessage)) {
-        return;
-      }
-
-      const message = rawMessage as { type: string; filePaths?: string[]; direction?: string };
-      if (message.type === 'duplicate-panel-ready') {
-        void this.postDuplicatePanelState();
-        return;
-      }
-
-      if (message.type === 'start-duplicate-search') {
-        void this.startDuplicateSearch();
-        return;
-      }
-
-      if (message.type === 'select-duplicate-group' && Array.isArray(message.filePaths)) {
-        void this.panel.webview.postMessage({
-          type: 'select-duplicate-group',
-          filePaths: message.filePaths
-        });
-        return;
-      }
-
-      if (message.type === 'navigate-duplicate-group' && Array.isArray(message.filePaths)) {
-        void this.panel.webview.postMessage({
-          type: 'navigate-duplicate-group',
-          filePaths: message.filePaths,
-          direction: message.direction === 'prev' ? 'prev' : 'next'
-        });
-      }
-    }));
-
-    this.panelDisposables.push(this.duplicateResultsPanel.onDidDispose(() => {
-      this.duplicateResultsPanel = undefined;
-    }));
-  }
-
-  /**
-   * Runs duplicate detection and streams progress and results to the webviews.
-   */
-  private async startDuplicateSearch(): Promise<void> {
-    this.duplicateScanGeneration += 1;
-    const scanGeneration = this.duplicateScanGeneration;
-    const isCancelled = (): boolean => this.isDisposed || this.duplicateScanGeneration !== scanGeneration;
-    const images = [...this.imageFiles];
-
-    /**
-     * Stores the scan progress, so a panel opened later can display it.
-     *
-     * @param active Whether the scan is running.
-     * @param completed Number of processed files.
-     * @param total Number of files to process.
-     * @param label Progress label.
-     * @returns Progress fields to send to the webviews.
-     */
-    const setProgress = (active: boolean, completed: number, total: number, label: string): object => {
-      this.duplicateScanProgress = { active, completed, total, label };
-      return { completed, total, label };
-    };
-
-    /**
-     * Stores the final status and stops the progress display.
-     *
-     * @param status Status displayed to the user.
-     * @param total Number of processed files.
-     */
-    const finish = (status: string, total: number): void => {
-      this.duplicateScanRunning = false;
-      this.duplicateScanStatus = status;
-      setProgress(false, total, total, 'Hashing candidate files...');
-    };
-
-    this.duplicateGroups = [];
-    this.duplicateScanRunning = true;
-    this.duplicateScanStatus = 'Scanning...';
-    await this.postDuplicateMessage({
-      type: 'duplicate-scan-started',
-      ...setProgress(true, 0, images.length, 'Preparing duplicate scan...')
-    });
-
-    try {
-      const { groups, hashedFileCount } = await findDuplicateGroups(images, isCancelled, async (completed, total) => {
-        if (!isCancelled()) {
-          await this.postDuplicateMessage({
-            type: 'duplicate-scan-progress',
-            ...setProgress(true, completed, total, 'Hashing candidate files...')
-          });
-        }
-      });
-
-      for (const group of groups) {
-        if (isCancelled()) {
-          return;
-        }
-
-        this.duplicateGroups.push(group);
-        await this.postDuplicateMessage({ type: 'duplicate-group-found', group });
-      }
-
-      if (isCancelled()) {
-        return;
-      }
-
-      const duplicateFileCount = groups.reduce((count, group) => count + group.fileCount, 0);
-      const status = images.length < 2
-        ? 'Not enough images to compare'
-        : groups.length > 0
-          ? `${String(groups.length)} ${groups.length === 1 ? 'group' : 'groups'}, ${String(duplicateFileCount)} files`
-          : 'No duplicates found';
-      finish(status, hashedFileCount);
-      await this.postDuplicateMessage({ type: 'duplicate-scan-complete', total: hashedFileCount, status });
-    } catch (error) {
-      if (isCancelled()) {
-        return;
-      }
-
-      finish('Scan failed', 0);
-      await this.postDuplicateMessage({
-        type: 'duplicate-scan-error',
-        message: error instanceof Error ? error.message : 'Unable to scan for duplicates.'
-      });
-    }
-  }
-
-  /**
    * Creates and wires up the gallery WebviewPanel.
    *
    * @param folderUri URI of the folder being displayed.
@@ -803,6 +607,12 @@ export class ImageFolderGalleryPanel {
     this.folderUri = folderUri;
     this.extensionUri = context.extensionUri;
     this.imageFiles = [];
+    this.duplicatePanel = new DuplicatePanel({
+      folderPath: folderUri.fsPath,
+      getImages: () => this.imageFiles,
+      postMessage: (message) => void this.panel.webview.postMessage(message),
+      deleteImages: (images) => this.deleteHostImages(images)
+    }, context.extensionUri);
     const folderName = path.basename(folderUri.fsPath);
     const settings = getImageInspectorSettings();
 
@@ -876,12 +686,7 @@ export class ImageFolderGalleryPanel {
         }
         // Handle duplicate panel opening from the gallery toolbar.
         if (message.type === 'open-duplicate-panel') {
-          this.openDuplicateResultsPanel();
-          return;
-        }
-        // Handle duplicate search requests from gallery or duplicate panels.
-        if (message.type === 'start-duplicate-search') {
-          void this.startDuplicateSearch();
+          this.duplicatePanel.open();
           return;
         }
         // Handle image removal requests.
@@ -954,8 +759,7 @@ export class ImageFolderGalleryPanel {
     const disposeDisposable = this.panel.onDidDispose(() => {
       this.isDisposed = true;
       this.refreshGeneration += 1;
-      this.duplicateScanGeneration += 1;
-      this.duplicateResultsPanel?.dispose();
+      this.duplicatePanel.dispose();
       ImageFolderGalleryPanel.activePanels.delete(folderUri.fsPath);
       while (this.panelDisposables.length > 0) {
         const disposable = this.panelDisposables.pop();

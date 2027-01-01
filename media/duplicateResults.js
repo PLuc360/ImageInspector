@@ -1,20 +1,21 @@
 /**
- * Webview script for duplicate search progress, grouping, and navigation.
+ * Webview script of the duplicate search panel: scan state, groups, navigation and deletion requests.
  */
 (function() {
   'use strict';
 
-  const vscodeApi = typeof window.acquireVsCodeApi === 'function' ? window.acquireVsCodeApi() : undefined;
+  const vscodeApi = window.acquireVsCodeApi();
   const EMPTY_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
-  /** Status sent by the extension before the first scan. */
-  const NOT_SCANNED_STATUS = 'Not scanned';
   /** Extensions that have their own color in badge.css. */
   const BADGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg', 'tiff', 'tif', 'avif', 'heic', 'heif', 'ico'];
-  let duplicateScanRunning = false;
-  let duplicateGroupsCount = 0;
-  let activeGroupFilePaths = [];
-  let activeGroupFocusIndex = 0;
-  let activeGroupRow = null;
+  let isRunning = false;
+  /** Groups received from the extension, in the order of the rows. */
+  let groups = [];
+  let activeGroupIndex = -1;
+  /** File of the active group displayed in the gallery. */
+  let focusedFileIndex = 0;
+  /** Where the keyboard starts when no group is active, such as after deleting the active one. */
+  let resumeIndex = 0;
 
   /**
    * Applies the accent color used by duplicate panel visual effects.
@@ -80,101 +81,73 @@
   }
 
   /**
-   * Compares two file-path arrays for strict ordered equality.
-   * @param {string[]} left Left-side path list.
-   * @param {string[]} right Right-side path list.
-   * @returns {boolean} True when both arrays contain the same ordered paths.
+   * Returns an element of the page.
+   * @param {string} id Element id.
+   * @returns {HTMLElement} Element.
    */
-  function isSamePathList(left, right) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-
-    return left.every((value, index) => String(value ?? '') === String(right[index] ?? ''));
+  function getElement(id) {
+    return document.getElementById(id);
   }
 
   /**
-   * Updates the scan status text and run button state.
-   * @param {string} statusText Status text to display.
-   * @param {boolean} isRunning Whether the scan is currently running.
+   * Lists the displayed group rows.
+   * @returns {HTMLElement[]} Rows, in the order of the groups.
    */
-  function updateDuplicateScanStatus(statusText, isRunning) {
-    const statusElement = document.getElementById('duplicate-search-status');
-    const runButton = document.getElementById('duplicate-search-run-button');
-
-    duplicateScanRunning = isRunning;
-
-    if (statusElement instanceof HTMLElement) {
-      statusElement.textContent = statusText;
-      // The progress bar takes its place during a scan.
-      statusElement.hidden = isRunning;
-    }
-
-    if (runButton instanceof HTMLButtonElement) {
-      runButton.disabled = isRunning;
-      runButton.title = isRunning ? 'Duplicate search is running' : 'Search duplicates';
-      runButton.setAttribute('aria-label', runButton.title);
-    }
+  function getRows() {
+    return [...document.querySelectorAll('.duplicate-group-item')];
   }
 
   /**
-   * Updates duplicate scan progress bar and label.
-   * @param {{ active?: boolean; completed?: number; total?: number; label?: string }} progress
+   * Updates the toolbar for the scan state.
+   * @param {string} status Result of the last scan.
    */
-  function updateDuplicateSearchProgress(progress) {
-    const progressContainer = document.getElementById('duplicate-search-progress');
-    const progressLabel = document.getElementById('duplicate-search-progress-label');
-    const progressTrack = document.getElementById('duplicate-search-progress-track');
-    const progressBar = document.getElementById('duplicate-search-progress-bar');
+  function updateToolbar(status) {
+    // The progress bar takes the place of the status during a scan.
+    getElement('duplicate-search-status').hidden = isRunning;
+    getElement('duplicate-search-status').textContent = status;
+    getElement('duplicate-search-progress').hidden = !isRunning;
+    getElement('duplicate-search-run-icon').textContent = isRunning ? '✕' : '⟳';
+    getElement('duplicate-search-run-label').textContent = isRunning ? 'Cancel' : 'Scan';
 
-    if (!(progressContainer instanceof HTMLElement)
-      || !(progressLabel instanceof HTMLElement)
-      || !(progressTrack instanceof HTMLElement)
-      || !(progressBar instanceof HTMLElement)) {
-      return;
-    }
+    const runButton = getElement('duplicate-search-run-button');
+    runButton.title = isRunning ? 'Cancel the search' : 'Search duplicates';
+    runButton.setAttribute('aria-label', runButton.title);
 
-    const isActive = progress?.active === true;
-    if (!isActive) {
-      progressContainer.hidden = true;
-      progressTrack.setAttribute('aria-valuenow', '100');
-      progressBar.style.width = '100%';
-      return;
-    }
-
-    const total = Math.max(0, Number.isFinite(progress?.total) ? Number(progress.total) : 0);
-    const completed = Math.max(0, Number.isFinite(progress?.completed) ? Number(progress.completed) : 0);
-    const safeTotal = total > 0 ? total : 1;
-    const ratio = Math.max(0, Math.min(1, completed / safeTotal));
-    const percent = Math.round(ratio * 100);
-    const labelPrefix = typeof progress?.label === 'string' && progress.label.trim().length > 0
-      ? progress.label.trim()
-      : 'Scanning files...';
-
-    progressContainer.hidden = false;
-    progressLabel.textContent = `${labelPrefix} ${percent}%`;
-    progressTrack.setAttribute('aria-valuenow', String(percent));
-    progressBar.style.width = `${String(percent)}%`;
+    const copyCount = groups.reduce((count, group) => count + group.filePaths.length - 1, 0);
+    getElement('duplicate-copy-count').textContent = String(copyCount);
+    getElement('duplicate-delete-all-button').disabled = copyCount === 0;
   }
 
   /**
-   * Clears the duplicate groups list and displays the centered empty state of the gallery.
-   * @param {string} title Main message, or an empty string to leave the list empty.
-   * @param {string} [subtitle] Additional explanation.
+   * Updates the progress bar.
+   * @param {{ completed: number; total: number }} progress Number of compared files.
    */
-  function resetDuplicateGroupsList(title, subtitle = '') {
-    const list = document.getElementById('duplicate-groups-list');
-    if (!(list instanceof HTMLElement)) {
-      return;
-    }
+  function updateProgress({ completed, total }) {
+    const percent = String(total > 0 ? Math.round((completed / total) * 100) : 0);
+    getElement('duplicate-search-progress-label').textContent = `Comparing files... ${percent}%`;
+    getElement('duplicate-search-progress-track').setAttribute('aria-valuenow', percent);
+    getElement('duplicate-search-progress-bar').style.width = `${percent}%`;
+  }
 
-    duplicateGroupsCount = 0;
-    activeGroupRow = null;
-    list.innerHTML = '';
-    if (!title) {
-      return;
-    }
+  /**
+   * Updates the buttons moving between the files of the active group.
+   */
+  function updateFileNavigation() {
+    const fileCount = groups[activeGroupIndex]?.filePaths.length ?? 0;
+    getElement('duplicate-nav-prev-button').disabled = fileCount === 0;
+    getElement('duplicate-nav-next-button').disabled = fileCount === 0;
+    getElement('duplicate-nav-position').textContent = fileCount === 0
+      ? '-- / --'
+      : `${String(focusedFileIndex + 1)} / ${String(fileCount)}`;
+  }
 
+  /**
+   * Creates the centered empty state of the gallery.
+   * @param {string} title Main message.
+   * @param {string} subtitle Additional explanation.
+   * @returns {HTMLElement} Empty state.
+   */
+  function createEmptyState(title, subtitle) {
     const placeholder = document.createElement('div');
     placeholder.className = 'gallery-empty';
     placeholder.innerHTML = '<div class="gallery-empty-icon" aria-hidden="true">'
@@ -183,68 +156,49 @@
       + '<p class="gallery-empty-title"></p><p class="gallery-empty-subtitle"></p>';
     placeholder.querySelector('.gallery-empty-title').textContent = title;
     placeholder.querySelector('.gallery-empty-subtitle').textContent = subtitle;
-    list.appendChild(placeholder);
+    return placeholder;
   }
 
   /**
-   * Displays the empty state matching the scan state.
-   * @param {boolean} isRunning Whether a scan is running.
-   * @param {string} status Scan status.
+   * Explains why no group is displayed.
+   * @param {string} phase Scan phase.
+   * @param {string} errorMessage Error of a failed scan.
+   * @returns {HTMLElement} Empty state.
    */
-  function showEmptyState(isRunning, status) {
-    if (isRunning) {
-      resetDuplicateGroupsList('Searching for duplicates', 'Comparing the files of this folder.');
-    } else if (status === NOT_SCANNED_STATUS) {
-      resetDuplicateGroupsList('No scan yet', 'Press Scan to find identical files in this folder.');
-    } else {
-      resetDuplicateGroupsList(status);
-    }
-  }
-
-  /**
-   * Updates the active visual state for one duplicate-group row.
-   * @param {HTMLElement | null} rowElement Row element to mark as active.
-   */
-  function setActiveGroupRow(rowElement) {
-    if (activeGroupRow instanceof HTMLElement) {
-      activeGroupRow.classList.remove('is-active');
-      activeGroupRow.removeAttribute('aria-current');
-    }
-
-    activeGroupRow = rowElement instanceof HTMLElement ? rowElement : null;
-
-    if (activeGroupRow instanceof HTMLElement) {
-      activeGroupRow.classList.add('is-active');
-      activeGroupRow.setAttribute('aria-current', 'true');
+  function createPhaseMessage(phase, errorMessage) {
+    switch (phase) {
+      case 'running':
+        return createEmptyState('Searching for duplicates', 'Comparing the files of this folder.');
+      case 'cancelled':
+        return createEmptyState('Scan cancelled', 'Press Scan to continue it.');
+      case 'failed':
+        return createEmptyState('Scan failed', errorMessage);
+      default:
+        return createEmptyState('No duplicates found', 'This folder has no identical images.');
     }
   }
 
   /**
-   * Appends one duplicate group row with preview thumbnail and file names.
-   * @param {{ thumbnailSrc: string; fileNames: string[]; filePaths: string[]; fileCount: number; size?: number; width?: number; height?: number }} group
+   * Shows which file of a group is kept.
+   * @param {HTMLElement} row Group row.
+   * @param {object} group Duplicate group.
    */
-  function appendDuplicateGroup(group) {
-    const list = document.getElementById('duplicate-groups-list');
-    if (!(list instanceof HTMLElement)) {
-      return;
-    }
+  function updateKeptFile(row, group) {
+    row.querySelectorAll('.duplicate-file').forEach((button, index) => {
+      const isKept = group.filePaths[index] === group.keptPath;
+      button.classList.toggle('is-kept', isKept);
+      button.setAttribute('aria-pressed', String(isKept));
+      button.title = isKept ? `${group.fileNames[index]}: kept` : `Keep ${group.fileNames[index]} instead`;
+    });
+  }
 
-    const files = Array.isArray(group?.fileNames)
-      ? group.fileNames.map((name) => String(name ?? '').trim()).filter(Boolean)
-      : [];
-    const filePaths = Array.isArray(group?.filePaths)
-      ? group.filePaths.map((filePath) => String(filePath ?? '').trim()).filter(Boolean)
-      : [];
-    if (files.length < 2 || filePaths.length < 2) {
-      return;
-    }
-
-    if (duplicateGroupsCount === 0) {
-      list.innerHTML = '';
-    }
-
-    duplicateGroupsCount += 1;
-
+  /**
+   * Creates the row of one duplicate group.
+   * @param {object} group Duplicate group.
+   * @param {number} groupIndex Group position.
+   * @returns {HTMLElement} Row.
+   */
+  function createGroupRow(group, groupIndex) {
     const row = document.createElement('article');
     row.className = 'duplicate-group-item';
     row.setAttribute('role', 'listitem');
@@ -252,262 +206,216 @@
 
     const preview = document.createElement('img');
     preview.className = 'duplicate-group-thumb';
-    preview.alt = `Duplicate group ${String(duplicateGroupsCount)} preview`;
-    preview.src = String(group.thumbnailSrc || EMPTY_IMAGE_SRC);
+    preview.alt = '';
+    preview.src = group.thumbnailSrc || EMPTY_IMAGE_SRC;
     preview.loading = 'lazy';
     preview.decoding = 'async';
 
-    const body = document.createElement('div');
-    body.className = 'duplicate-group-body';
+    const files = document.createElement('div');
+    files.className = 'duplicate-group-files';
+    group.fileNames.forEach((name, fileIndex) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'duplicate-file';
+      button.textContent = name;
+      button.addEventListener('click', () => {
+        group.keptPath = group.filePaths[fileIndex];
+        updateKeptFile(row, group);
+        vscodeApi.postMessage({ type: 'keep-duplicate', filePath: group.keptPath });
+        // The gallery selection must no longer contain the kept file.
+        activateGroup(groupIndex, fileIndex);
+      });
+      files.appendChild(button);
+    });
 
+    const extension = group.fileNames[0].split('.').pop().toLowerCase();
     const meta = document.createElement('div');
     meta.className = 'duplicate-group-meta';
-    const count = Number.isFinite(group?.fileCount) ? Math.max(2, Number(group.fileCount)) : files.length;
-    const extension = files[0].split('.').pop().toLowerCase();
-    meta.appendChild(createBadge(`${String(count)} files`));
+    meta.appendChild(createBadge(`${String(group.filePaths.length)} files`));
     meta.appendChild(createBadge(extension.toUpperCase(), BADGE_EXTENSIONS.includes(extension) ? `badge-ext-${extension}` : ''));
-    if (group.size > 0) {
-      meta.appendChild(createBadge(formatFileSize(group.size)));
-    }
+    meta.appendChild(createBadge(formatFileSize(group.size)));
     if (group.width > 0 && group.height > 0) {
       meta.appendChild(createBadge(`${String(group.width)}×${String(group.height)}`));
     }
 
-    const filesLabel = document.createElement('div');
-    filesLabel.className = 'duplicate-group-files';
-    filesLabel.textContent = files.join(', ');
-    filesLabel.title = files.join(' | ');
+    const body = document.createElement('div');
+    body.className = 'duplicate-group-body';
+    body.append(files, meta);
 
-    /**
-     * Activates the current duplicate group and cycles the focused file within it.
-     */
-    const activateGroupSelection = () => {
-      if (isSamePathList(activeGroupFilePaths, filePaths)) {
-        activeGroupFocusIndex = (activeGroupFocusIndex + 1) % filePaths.length;
-      } else {
-        activeGroupFilePaths = [...filePaths];
-        activeGroupFocusIndex = 0;
-      }
-
-      setActiveGroupRow(row);
-      showClickHalo(row);
-      updateDuplicateNavigationButtons();
-      if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
-        vscodeApi.postMessage({ type: 'select-duplicate-group', filePaths });
-      }
-    };
-
-    row.addEventListener('click', () => {
-      activateGroupSelection();
+    const copyCount = group.filePaths.length - 1;
+    const deleteButton = getElement('duplicate-delete-template').content.firstElementChild.cloneNode(true);
+    deleteButton.title = `Delete ${String(copyCount)} ${copyCount === 1 ? 'copy' : 'copies'}, keeping the checked file`;
+    deleteButton.setAttribute('aria-label', deleteButton.title);
+    deleteButton.querySelector('.gallery-delete-button-count').textContent = String(copyCount);
+    deleteButton.addEventListener('click', () => {
+      showClickHalo(deleteButton);
+      vscodeApi.postMessage({ type: 'delete-duplicates', keptPath: group.keptPath });
     });
 
-    row.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') {
+    row.append(preview, body, deleteButton);
+    updateKeptFile(row, group);
+
+    row.addEventListener('click', (event) => {
+      if (event.target.closest('button')) {
         return;
       }
-
-      event.preventDefault();
-      activateGroupSelection();
+      // Clicking the active group again shows its next file.
+      activateGroup(groupIndex, groupIndex === activeGroupIndex ? (focusedFileIndex + 1) % group.filePaths.length : 0);
     });
-
-    body.appendChild(filesLabel);
-    body.appendChild(meta);
-    row.appendChild(preview);
-    row.appendChild(body);
-    list.appendChild(row);
-
-    if (isSamePathList(activeGroupFilePaths, filePaths)) {
-      setActiveGroupRow(row);
-    }
-  }
-
-  /**
-   * Enables/disables duplicate navigation buttons depending on active group state.
-   */
-  function updateDuplicateNavigationButtons() {
-    const prevButton = document.getElementById('duplicate-nav-prev-button');
-    const nextButton = document.getElementById('duplicate-nav-next-button');
-    const positionLabel = document.getElementById('duplicate-nav-position');
-    const canNavigate = activeGroupFilePaths.length >= 2;
-
-    if (prevButton instanceof HTMLButtonElement) {
-      prevButton.disabled = !canNavigate;
-    }
-
-    if (nextButton instanceof HTMLButtonElement) {
-      nextButton.disabled = !canNavigate;
-    }
-
-    if (positionLabel instanceof HTMLElement) {
-      if (!canNavigate) {
-        positionLabel.textContent = '-- / --';
-      } else {
-        const total = activeGroupFilePaths.length;
-        const current = Math.min(Math.max(activeGroupFocusIndex, 0), total - 1) + 1;
-        positionLabel.textContent = `${String(current)} / ${String(total)}`;
+    row.addEventListener('keydown', (event) => {
+      if (event.target === row && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        row.click();
       }
+    });
+    return row;
+  }
+
+  /**
+   * Highlights the row of the active group.
+   */
+  function highlightActiveRow() {
+    getRows().forEach((row, index) => {
+      row.classList.toggle('is-active', index === activeGroupIndex);
+      if (index === activeGroupIndex) {
+        row.setAttribute('aria-current', 'true');
+      } else {
+        row.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  /**
+   * Activates a group: the gallery selects its copies and shows one of its files.
+   * @param {number} groupIndex Group position.
+   * @param {number} fileIndex File to show in the gallery.
+   */
+  function activateGroup(groupIndex, fileIndex) {
+    const group = groups[groupIndex];
+    activeGroupIndex = groupIndex;
+    resumeIndex = groupIndex;
+    focusedFileIndex = fileIndex;
+    highlightActiveRow();
+    showClickHalo(getRows()[groupIndex]);
+    updateFileNavigation();
+    vscodeApi.postMessage({
+      type: 'select-duplicate-group',
+      keptPath: group.keptPath,
+      focusedPath: group.filePaths[fileIndex]
+    });
+  }
+
+  /**
+   * Shows the previous or next file of the active group in the gallery.
+   * @param {HTMLElement} button Clicked button.
+   * @param {number} step -1 or 1.
+   */
+  function moveToFile(button, step) {
+    const fileCount = groups[activeGroupIndex]?.filePaths.length ?? 0;
+    if (fileCount > 0) {
+      activateGroup(activeGroupIndex, (focusedFileIndex + step + fileCount) % fileCount);
+      showClickHalo(button);
     }
   }
 
   /**
-   * Applies a full state snapshot received from the extension host.
-   * @param {{ isRunning?: boolean; status?: string; progress?: { active?: boolean; completed?: number; total?: number; label?: string }; groups?: any[] }} state
+   * Activates the previous or next group.
+   * @param {number} step -1 or 1.
    */
-  function applyDuplicatePanelState(state) {
-    const groups = Array.isArray(state?.groups) ? state.groups : [];
-    const status = typeof state?.status === 'string' ? state.status : NOT_SCANNED_STATUS;
-    updateDuplicateScanStatus(status, state?.isRunning === true);
-    updateDuplicateSearchProgress(state?.progress || { active: false, completed: 0, total: 0 });
+  function moveToGroup(step) {
+    let index = activeGroupIndex + step;
+    if (activeGroupIndex === -1) {
+      index = step > 0 ? resumeIndex : resumeIndex - 1;
+    }
+    index = Math.min(Math.max(index, 0), groups.length - 1);
+    if (index !== activeGroupIndex) {
+      activateGroup(index, 0);
+    }
+    const row = getRows()[index];
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }
 
+  /**
+   * Displays new groups, keeping the active one and the keyboard focus.
+   * @param {object[]} newGroups Groups received from the extension.
+   */
+  function replaceGroups(newGroups) {
+    const list = getElement('duplicate-groups-list');
+    const hasFocus = list.contains(document.activeElement);
+    const activePaths = groups[activeGroupIndex]?.filePaths ?? [];
+    const focusedPath = activePaths[focusedFileIndex];
+
+    groups = newGroups;
+    activeGroupIndex = groups.findIndex((group) => group.filePaths.some((filePath) => activePaths.includes(filePath)));
+    focusedFileIndex = Math.max(0, groups[activeGroupIndex]?.filePaths.indexOf(focusedPath) ?? 0);
+    resumeIndex = activeGroupIndex === -1 ? Math.min(resumeIndex, Math.max(0, groups.length - 1)) : activeGroupIndex;
+
+    const rows = groups.map(createGroupRow);
+    list.replaceChildren(...rows);
+    highlightActiveRow();
+    if (hasFocus) {
+      rows[resumeIndex]?.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * Displays the scan state received from the extension.
+   * @param {object} state Phase, status, progress, error and groups.
+   */
+  function applyState(state) {
+    isRunning = state.phase === 'running';
+    // An unchanged list keeps its scroll position and focus.
+    if (state.groups.length === 0 || JSON.stringify(state.groups) !== JSON.stringify(groups)) {
+      replaceGroups(state.groups);
+    }
     if (groups.length === 0) {
-      activeGroupFilePaths = [];
-      activeGroupFocusIndex = 0;
-      setActiveGroupRow(null);
-      updateDuplicateNavigationButtons();
-      showEmptyState(state?.isRunning === true, status);
-      return;
+      getElement('duplicate-groups-list').replaceChildren(createPhaseMessage(state.phase, state.errorMessage));
     }
-
-    resetDuplicateGroupsList('');
-    groups.forEach((group) => appendDuplicateGroup(group));
-
-    if (activeGroupFilePaths.length > 1) {
-      const stillAvailable = groups.some((group) => {
-        const groupPaths = Array.isArray(group?.filePaths) ? group.filePaths : [];
-        if (groupPaths.length !== activeGroupFilePaths.length) {
-          return false;
-        }
-
-        return groupPaths.every((path, index) => String(path ?? '') === String(activeGroupFilePaths[index] ?? ''));
-      });
-
-      if (!stillAvailable) {
-        activeGroupFilePaths = [];
-        activeGroupFocusIndex = 0;
-        setActiveGroupRow(null);
-      } else {
-        activeGroupFocusIndex = Math.min(Math.max(activeGroupFocusIndex, 0), activeGroupFilePaths.length - 1);
-      }
-    }
-
-    updateDuplicateNavigationButtons();
+    updateProgress(state.progress);
+    updateToolbar(state.status);
+    updateFileNavigation();
   }
 
   window.addEventListener('DOMContentLoaded', () => {
     initializeThemeFromDom();
 
-    const runButton = document.getElementById('duplicate-search-run-button');
-    if (runButton instanceof HTMLButtonElement) {
-      runButton.addEventListener('click', () => {
-        if (duplicateScanRunning) {
-          return;
-        }
+    const runButton = getElement('duplicate-search-run-button');
+    runButton.addEventListener('click', () => {
+      showClickHalo(runButton);
+      vscodeApi.postMessage({ type: isRunning ? 'cancel-duplicate-search' : 'start-duplicate-search' });
+    });
 
-        showClickHalo(runButton);
-        updateDuplicateScanStatus('Starting scan...', true);
-        updateDuplicateSearchProgress({ active: true, completed: 0, total: 1, label: 'Scanning files...' });
-        showEmptyState(true, '');
+    const deleteAllButton = getElement('duplicate-delete-all-button');
+    deleteAllButton.addEventListener('click', () => {
+      showClickHalo(deleteAllButton);
+      vscodeApi.postMessage({ type: 'delete-duplicates' });
+    });
 
-        if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
-          vscodeApi.postMessage({ type: 'start-duplicate-search' });
-        }
-      });
-    }
+    const previousButton = getElement('duplicate-nav-prev-button');
+    previousButton.addEventListener('click', () => moveToFile(previousButton, -1));
+    const nextButton = getElement('duplicate-nav-next-button');
+    nextButton.addEventListener('click', () => moveToFile(nextButton, 1));
 
-    const prevButton = document.getElementById('duplicate-nav-prev-button');
-    if (prevButton instanceof HTMLButtonElement) {
-      prevButton.addEventListener('click', () => {
-        if (activeGroupFilePaths.length < 2 || !vscodeApi || typeof vscodeApi.postMessage !== 'function') {
-          return;
-        }
+    document.addEventListener('keydown', (event) => {
+      const isArrow = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+      if (isArrow && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && groups.length > 0) {
+        event.preventDefault();
+        moveToGroup(event.key === 'ArrowDown' ? 1 : -1);
+      }
+    });
 
-        showClickHalo(prevButton);
-        activeGroupFocusIndex = (activeGroupFocusIndex - 1 + activeGroupFilePaths.length) % activeGroupFilePaths.length;
-        updateDuplicateNavigationButtons();
-        vscodeApi.postMessage({ type: 'navigate-duplicate-group', filePaths: activeGroupFilePaths, direction: 'prev' });
-      });
-    }
-
-    const nextButton = document.getElementById('duplicate-nav-next-button');
-    if (nextButton instanceof HTMLButtonElement) {
-      nextButton.addEventListener('click', () => {
-        if (activeGroupFilePaths.length < 2 || !vscodeApi || typeof vscodeApi.postMessage !== 'function') {
-          return;
-        }
-
-        showClickHalo(nextButton);
-        activeGroupFocusIndex = (activeGroupFocusIndex + 1) % activeGroupFilePaths.length;
-        updateDuplicateNavigationButtons();
-        vscodeApi.postMessage({ type: 'navigate-duplicate-group', filePaths: activeGroupFilePaths, direction: 'next' });
-      });
-    }
-
-    updateDuplicateScanStatus(NOT_SCANNED_STATUS, false);
-    showEmptyState(false, NOT_SCANNED_STATUS);
-    updateDuplicateSearchProgress({ active: false, completed: 0, total: 0, label: 'Scanning files...' });
-    updateDuplicateNavigationButtons();
-
-    if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
-      vscodeApi.postMessage({ type: 'duplicate-panel-ready' });
-    }
+    updateFileNavigation();
+    vscodeApi.postMessage({ type: 'duplicate-panel-ready' });
   });
 
-  window.addEventListener('message', (event) => {
-    const msg = event.data;
-    if (!msg || typeof msg !== 'object') {
-      return;
-    }
-
-    if (msg.type === 'update-settings' && msg.settings && typeof msg.settings === 'object') {
-      if (typeof msg.settings.themeAccentRgb === 'string') {
-        applyThemeAccentRgb(msg.settings.themeAccentRgb);
-      }
-      return;
-    }
-
-    if (msg.type === 'duplicate-panel-state') {
-      applyDuplicatePanelState(msg.state || {});
-    }
-
-    if (msg.type === 'duplicate-scan-started') {
-      activeGroupFilePaths = [];
-      activeGroupFocusIndex = 0;
-      updateDuplicateNavigationButtons();
-      updateDuplicateScanStatus('Scanning...', true);
-      updateDuplicateSearchProgress({
-        active: true,
-        completed: msg.completed,
-        total: msg.total,
-        label: typeof msg.label === 'string' ? msg.label : 'Scanning files...'
-      });
-      showEmptyState(true, '');
-    }
-
-    if (msg.type === 'duplicate-scan-progress') {
-      updateDuplicateSearchProgress({
-        active: true,
-        completed: msg.completed,
-        total: msg.total,
-        label: typeof msg.label === 'string' ? msg.label : 'Scanning files...'
-      });
-    }
-
-    if (msg.type === 'duplicate-group-found') {
-      appendDuplicateGroup(msg.group || {});
-    }
-
-    if (msg.type === 'duplicate-scan-complete') {
-      updateDuplicateSearchProgress({ active: false, completed: msg.total, total: msg.total, label: 'Scan complete' });
-      updateDuplicateScanStatus(typeof msg.status === 'string' ? msg.status : 'Scan complete', false);
-      if (duplicateGroupsCount === 0) {
-        showEmptyState(false, typeof msg.status === 'string' ? msg.status : 'No duplicates found');
-      }
-    }
-
-    if (msg.type === 'duplicate-scan-error') {
-      updateDuplicateSearchProgress({ active: false, completed: 0, total: 0, label: 'Scan failed' });
-      updateDuplicateScanStatus('Scan failed', false);
-      resetDuplicateGroupsList('Scan failed', typeof msg.message === 'string' ? msg.message : 'Duplicate search failed.');
+  window.addEventListener('message', ({ data: message }) => {
+    if (message?.type === 'update-settings') {
+      applyThemeAccentRgb(message.settings?.themeAccentRgb);
+    } else if (message?.type === 'duplicate-panel-state') {
+      applyState(message);
+    } else if (message?.type === 'duplicate-scan-progress') {
+      updateProgress(message.progress);
     }
   });
 })();

@@ -30,13 +30,14 @@
 
 .duplicate-group-item {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
   padding: 4px;
   border: 1px solid transparent;
   border-radius: 4px;
   cursor: pointer;
+  scroll-margin: 72px 0 12px;
   transition: background 0.1s, border-color 0.1s, box-shadow 0.2s ease;
 }
 
@@ -73,11 +74,42 @@
 }
 
 .duplicate-group-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.duplicate-file {
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 0.9em;
-  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.duplicate-file:hover {
+  border-color: var(--toolbar-control-border-color);
+}
+
+.duplicate-file:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.duplicate-file.is-kept {
+  border-color: var(--toolbar-green-accent-border);
+  background: rgba(var(--toolbar-green-accent-rgb), 0.14);
+  font-weight: 600;
+}
+
+.duplicate-file.is-kept::before {
+  content: '✓ ';
 }
 
 .duplicate-group-meta {

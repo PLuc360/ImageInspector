@@ -81,8 +81,6 @@
   let pendingImageSource = null;
   /** Image to scroll to once the gallery is visible. */
   let pendingRevealPath = '';
-  let activeDuplicateGroupKey = '';
-  let activeDuplicateFocusIndex = 0;
   let selectionAnchorIndex = -1;
   let lastDeleteSelectionRequestAt = 0;
   let lastScrollAt = 0;
@@ -622,50 +620,18 @@
   }
 
   /**
-   * Selects all gallery tiles matching a duplicate-group file path list.
-   * @param {string[]} filePaths Ordered file paths in the duplicate group.
-   * @param {'prev' | 'next' | 'cycle'} [direction='cycle'] Requested navigation direction.
+   * Selects the copies of a duplicate group, never the file to keep, and scrolls to one of its files.
+   * @param {{ filePaths: string[]; keptPath: string; focusedPath: string }} group Duplicate group.
    */
-  function selectDuplicateGroupByFilePaths(filePaths, direction = 'cycle') {
-    if (!Array.isArray(filePaths) || filePaths.length < 2) {
-      return;
-    }
-
-    const normalizedPaths = Array.from(new Set(
-      filePaths
-        .map((filePath) => String(filePath ?? '').trim())
-        .filter(Boolean)
-    ));
-
-    if (normalizedPaths.length < 2) {
-      return;
-    }
-
-    const nextSelectedIndexes = normalizedPaths
-      .map((filePath) => galleryImages.findIndex((image) => image?.filePath === String(filePath)))
-      .filter((index) => Number.isInteger(index) && index >= 0);
-
-    if (nextSelectedIndexes.length < 2) {
-      return;
-    }
-
-    const duplicateGroupKey = normalizedPaths.join('||');
-    const isSameGroup = duplicateGroupKey === activeDuplicateGroupKey;
-    if (!isSameGroup) {
-      activeDuplicateGroupKey = duplicateGroupKey;
-      activeDuplicateFocusIndex = direction === 'prev' ? nextSelectedIndexes.length - 1 : 0;
-    } else if (direction === 'prev') {
-      activeDuplicateFocusIndex = (activeDuplicateFocusIndex - 1 + nextSelectedIndexes.length) % nextSelectedIndexes.length;
-    } else {
-      activeDuplicateFocusIndex = (activeDuplicateFocusIndex + 1) % nextSelectedIndexes.length;
-    }
-
-    selectedIndexes = Array.from(new Set(nextSelectedIndexes));
+  function selectDuplicateCopies({ filePaths, keptPath, focusedPath }) {
+    const copyPaths = new Set(filePaths);
+    copyPaths.delete(keptPath);
+    // Images hidden by the filters are never selected.
+    selectedIndexes = currentRenderedOrderIndexes.filter((index) => copyPaths.has(galleryImages[index]?.filePath));
+    selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
     syncSelectionClasses();
     localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
-
-    const focusedIndex = nextSelectedIndexes[Math.min(Math.max(activeDuplicateFocusIndex, 0), nextSelectedIndexes.length - 1)];
-    focusGalleryItemByIndex(focusedIndex);
+    focusGalleryItemByIndex(galleryImages.findIndex((image) => image.filePath === focusedPath));
   }
 
   /**
@@ -1416,8 +1382,6 @@
     galleryImages = images;
     galleryRevision = revision;
     lastNavigationOrderSignature = '';
-    activeDuplicateGroupKey = '';
-    activeDuplicateFocusIndex = 0;
     syncGalleryLoadingProgressFromImages();
     selectedIndexes = resetSelection || selectedPaths.size === 0
       ? []
@@ -2372,12 +2336,8 @@
         updateGalleryLoadingProgress(msg);
       }
     }
-    if (msg.type === 'select-duplicate-group' && Array.isArray(msg.filePaths)) {
-      selectDuplicateGroupByFilePaths(msg.filePaths, 'cycle');
-    }
-    if (msg.type === 'navigate-duplicate-group' && Array.isArray(msg.filePaths)) {
-      const direction = msg.direction === 'prev' ? 'prev' : 'next';
-      selectDuplicateGroupByFilePaths(msg.filePaths, direction);
+    if (msg.type === 'select-duplicate-group') {
+      selectDuplicateCopies(msg);
     }
     if (msg.type === 'trigger-delete-selected') {
       deleteCurrentSelection();

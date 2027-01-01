@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - The zoom level in the toolbar is now a list to choose fit mode or a level from 25% to 1600%. It also shows the actual percentage in fit mode.
 - The image can now be moved with the middle mouse button, even while cropping.
+- The duplicate search marks one file to keep in each group: the oldest one, then the one with the shortest name. Clicking another name keeps it instead.
+- The copies of one group, or of all groups, can be moved to the trash from the duplicate panel after a confirmation. The recoverable space is displayed.
+- The duplicate search can be cancelled, and continues where it stopped.
+- The Up and Down arrows move between duplicate groups.
 
 ### Changed
 - Zooming now keeps the point under the pointer in place, or the center of the view with the buttons and the keyboard.
@@ -17,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The color picker loupe now shows real image pixels, all the same size, with a grid and a frame around the picked one.
 - The color picker loupe now always magnifies, even on a zoomed image: the default of `imageInspector.pipetteLoupeZoomAtMaxImageZoom` is now 2. When the image pixels are already very large, the picked one is framed on the image instead.
 - The duplicate search panel now has the same look as the gallery: toolbar, buttons, progress, selection and information badges. Each group also shows its type, size and dimensions.
+- The duplicate search starts when its panel is opened, and its list follows the files added, modified or removed in the folder.
+- Clicking a duplicate group now selects only its copies in the gallery, without the file to keep, so deleting the selection never removes every copy.
 
 ### Fixed
 - Pinching on a touchpad now zooms, and small touchpad movements no longer count as full zoom steps.
