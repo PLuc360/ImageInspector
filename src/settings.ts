@@ -62,7 +62,7 @@ export function getImageInspectorSettings(): ImageInspectorSettings {
       100
     ),
     pipetteLoupeZoomAtMaxImageZoom: clampNumber(
-      imageInspectorConfig.get<number>('pipetteLoupeZoomAtMaxImageZoom', 1),
+      imageInspectorConfig.get<number>('pipetteLoupeZoomAtMaxImageZoom', 2),
       0.25,
       100
     )

@@ -272,6 +272,7 @@ function updateView() {
     updateZoomLabel();
     applyCompareSplit();
     requestOverviewMapViewportUpdate();
+    requestPipetteLoupeUpdate();
     renderCropSelectionBox();
     return;
   }
@@ -296,6 +297,7 @@ function updateView() {
   updateZoomLabel();
   applyCompareSplit();
   requestOverviewMapViewportUpdate();
+  requestPipetteLoupeUpdate();
   renderCropSelectionBox();
 }
 

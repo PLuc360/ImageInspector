@@ -3,7 +3,7 @@
  */
 
 /**
- * Applies loupe (magnifier) configuration settings and reinitializes the virtual canvas if needed.
+ * Applies loupe (magnifier) configuration settings.
  *
  * @param {object} nextSettings Settings object with optional diameter, virtualResolution,
  *   zoomAtMinImageZoom and zoomAtMaxImageZoom properties.
@@ -17,20 +17,12 @@ function applyLoupeSettings(nextSettings) {
   const nextZoomAtMin = toClampedNumber(nextSettings?.zoomAtMinImageZoom, 0.25, 100, DEFAULT_LOUPE_ZOOM_AT_MIN_IMAGE_ZOOM);
   const nextZoomAtMax = toClampedNumber(nextSettings?.zoomAtMaxImageZoom, 0.25, 100, DEFAULT_LOUPE_ZOOM_AT_MAX_IMAGE_ZOOM);
 
-  const didResolutionChange = loupeVirtualResolution !== nextVirtualResolution;
   loupeDiameter = nextDiameter;
   loupeVirtualResolution = nextVirtualResolution;
   loupeZoomAtMinImageZoom = nextZoomAtMin;
   loupeZoomAtMaxImageZoom = nextZoomAtMax;
   loupeDynamicZoomMin = Math.min(loupeZoomAtMinImageZoom, loupeZoomAtMaxImageZoom);
   loupeDynamicZoomMax = Math.max(loupeZoomAtMinImageZoom, loupeZoomAtMaxImageZoom);
-
-  if (didResolutionChange || virtualLoupeCanvas === null || virtualLoupeCtx === null) {
-    virtualLoupeCanvas = document.createElement('canvas');
-    virtualLoupeCanvas.width = loupeVirtualResolution;
-    virtualLoupeCanvas.height = loupeVirtualResolution;
-    virtualLoupeCtx = virtualLoupeCanvas.getContext('2d');
-  }
 }
 
 /**

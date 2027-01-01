@@ -310,6 +310,7 @@ preview?.addEventListener('scroll', () => {
   }
 
   requestOverviewMapViewportUpdate();
+  requestPipetteLoupeUpdate();
   renderCropSelectionBox();
 });
 

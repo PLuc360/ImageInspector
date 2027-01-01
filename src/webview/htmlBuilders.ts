@@ -129,7 +129,7 @@ export function buildCustomEditorWebview(
   const loupeDiameter = options?.pipetteLoupeDiameter ?? 96;
   const loupeVirtualResolution = options?.pipetteLoupeVirtualResolution ?? 25;
   const loupeZoomAtMinImageZoom = options?.pipetteLoupeZoomAtMinImageZoom ?? 6;
-  const loupeZoomAtMaxImageZoom = options?.pipetteLoupeZoomAtMaxImageZoom ?? 1;
+  const loupeZoomAtMaxImageZoom = options?.pipetteLoupeZoomAtMaxImageZoom ?? 2;
   const comparisonImageSource = options?.comparisonImageSource ?? '';
   const comparisonImageLabel = options?.comparisonImageLabel ?? '';
   const hasComparisonImage = comparisonImageSource.length > 0;

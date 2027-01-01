@@ -14,7 +14,11 @@ const HOLD_REPEAT_INTERVAL_MS = 150;
 const DEFAULT_LOUPE_DIAMETER = 96;
 const DEFAULT_LOUPE_VIRTUAL_RESOLUTION = 25;
 const DEFAULT_LOUPE_ZOOM_AT_MIN_IMAGE_ZOOM = 6;
-const DEFAULT_LOUPE_ZOOM_AT_MAX_IMAGE_ZOOM = 1;
+const DEFAULT_LOUPE_ZOOM_AT_MAX_IMAGE_ZOOM = 2;
+const LOUPE_MAX_SIZE_PX = 256;
+const LOUPE_MIN_PIXEL_COUNT = 5;
+const LOUPE_MIN_MAGNIFICATION = 1.25;
+const LOUPE_GRID_MIN_CELL_PX = 8;
 const TOOLBAR_POSITION_CLASSES = ['toolbar-pos-top', 'toolbar-pos-bottom', 'toolbar-pos-left', 'toolbar-pos-right'];
 
 let loupeDiameter = DEFAULT_LOUPE_DIAMETER;
@@ -23,8 +27,8 @@ let loupeZoomAtMinImageZoom = DEFAULT_LOUPE_ZOOM_AT_MIN_IMAGE_ZOOM;
 let loupeZoomAtMaxImageZoom = DEFAULT_LOUPE_ZOOM_AT_MAX_IMAGE_ZOOM;
 let loupeDynamicZoomMin = Math.min(loupeZoomAtMinImageZoom, loupeZoomAtMaxImageZoom);
 let loupeDynamicZoomMax = Math.max(loupeZoomAtMinImageZoom, loupeZoomAtMaxImageZoom);
-let virtualLoupeCanvas = null;
-let virtualLoupeCtx = null;
+let lastPipettePointer = null;
+let pipetteLoupeFrameId = null;
 let pipetteImageCtx = null;
 
 const image = document.getElementById('preview-image');

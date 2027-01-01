@@ -190,12 +190,13 @@ Available user settings:
   - Default: 96
   - Min/Max: 48 / 256
 - imageInspector.pipetteLoupeVirtualResolution
+  - Maximum number of image pixels shown across the loupe
   - Default: 25
   - Min/Max: 5 / 101
 - imageInspector.pipetteLoupeZoomAtMinImageZoom
   - Default: 6
 - imageInspector.pipetteLoupeZoomAtMaxImageZoom
-  - Default: 1
+  - Default: 2
 
 ## Project architecture
 
@@ -490,12 +491,13 @@ Paramètres utilisateur disponibles:
   - Défaut: 96
   - Min/Max: 48 / 256
 - imageInspector.pipetteLoupeVirtualResolution
+  - Nombre maximal de pixels de l'image affichés sur la largeur de la loupe
   - Défaut: 25
   - Min/Max: 5 / 101
 - imageInspector.pipetteLoupeZoomAtMinImageZoom
   - Défaut: 6
 - imageInspector.pipetteLoupeZoomAtMaxImageZoom
-  - Défaut: 1
+  - Défaut: 2
 
 ## Architecture du projet
 

@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Each zoom step is now proportional (20%) instead of a fixed 10 points, and zooming stops on 100% when crossing it.
 - 100% now shows one image pixel on one screen pixel, even when the system or VS Code enlarges the display.
 - Double-clicking in fit mode now shows the clicked point at 100%.
+- The color picker loupe now shows real image pixels, all the same size, with a grid and a frame around the picked one.
+- The color picker loupe now always magnifies, even on a zoomed image: the default of `imageInspector.pipetteLoupeZoomAtMaxImageZoom` is now 2. When the image pixels are already very large, the picked one is framed on the image instead.
 
 ### Fixed
 - Pinching on a touchpad now zooms, and small touchpad movements no longer count as full zoom steps.
@@ -21,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `Ctrl`/`Cmd` zoom shortcuts no longer zoom twice, and the variants with `Shift` or `Numpad 0` no longer zoom the VS Code window instead.
 - Zooming out of a very large image in fit mode no longer enlarges it.
 - `Ctrl+F` and typing in a toolbar list no longer switch to fit mode.
+- The color picker loupe is now updated when zooming or scrolling without moving the pointer.
+- Clicking outside the image with the color picker no longer copies the color of its edge.
 
 ## [1.23.0] - 2027-01-01
 ### Added

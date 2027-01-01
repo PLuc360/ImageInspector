@@ -123,7 +123,7 @@
           "minimum": 48,
           "maximum": 256,
           "multipleOf": 1,
-          "description": "Outer diameter of the color picker loupe in screen pixels."
+          "description": "Diameter of the color picker loupe in screen pixels. The loupe grows when needed to show at least 5 image pixels across."
         },
         "imageInspector.pipetteLoupeVirtualResolution": {
           "type": "number",
@@ -131,21 +131,21 @@
           "minimum": 5,
           "maximum": 101,
           "multipleOf": 1,
-          "description": "Target virtual resolution of the loupe grid (odd values recommended for a true center pixel)."
+          "description": "Maximum number of image pixels shown across the loupe."
         },
         "imageInspector.pipetteLoupeZoomAtMinImageZoom": {
           "type": "number",
           "default": 6,
           "minimum": 0.25,
           "maximum": 100,
-          "description": "Loupe zoom target when image zoom is at its minimum (max zoom-out)."
+          "description": "Loupe magnification, relative to the displayed image, when the image zoom is at its minimum (max zoom-out)."
         },
         "imageInspector.pipetteLoupeZoomAtMaxImageZoom": {
           "type": "number",
-          "default": 1,
+          "default": 2,
           "minimum": 0.25,
           "maximum": 100,
-          "description": "Loupe zoom target when image zoom is at its maximum (max zoom-in)."
+          "description": "Loupe magnification, relative to the displayed image, when the image zoom is at its maximum (max zoom-in)."
         }
       }
     },

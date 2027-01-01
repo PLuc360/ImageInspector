@@ -135,6 +135,9 @@ body.vscode-high-contrast-light .layout {
 .is-none {
   cursor: none !important;
 }
+.is-crosshair {
+  cursor: crosshair !important;
+}
 .is-opacity-0 {
   opacity: 0 !important;
 }

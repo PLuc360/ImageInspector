@@ -452,6 +452,68 @@ test('borders are detected on each side separately', options, async () => {
   });
 });
 
+test('the color picker loupe always magnifies real pixels', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep }) => {
+    const shown = document.getElementById('preview-image');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d');
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        context.fillStyle = `rgb(${x * 4}, ${y * 4}, 90)`;
+        context.fillRect(x, y, 1, 1);
+      }
+    }
+    shown.src = canvas.toDataURL();
+    await new Promise((resolve) => shown.addEventListener('load', resolve, { once: true }));
+    await sleep(100);
+    const loupe = document.getElementById('pipette-zoom-loupe');
+    const hoverInfo = () => document.getElementById('pipette-hover-position').textContent;
+    const move = (clientX, clientY) => {
+      previewBody.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY, bubbles: true }));
+    };
+    const readPixel = (offset) => {
+      const center = loupe.width / 2;
+      return [...loupe.getContext('2d').getImageData(Math.floor(center + offset), Math.floor(center), 1, 1).data].slice(0, 3);
+    };
+    const states = { magnifications: [], sizes: [], colors: [] };
+    setPipetteMode(true);
+    for (const level of [0.1, 0.5, 1, 4, 8, 16, 32]) {
+      setZoom(level);
+      const rect = getMainPaneRect();
+      const layout = getLoupeLayout(level);
+      states.magnifications.push(layout.cellSize / level >= 1.5);
+      states.sizes.push(Math.round(layout.size));
+      const imageRect = shown.getBoundingClientRect();
+      move(Math.max(rect.left, imageRect.left) + Math.min(rect.width, imageRect.width) * 0.5, Math.max(rect.top, imageRect.top) + Math.min(rect.height, imageRect.height) * 0.5);
+      const [x, y] = hoverInfo().split(', ').map(Number);
+      const cellSize = Math.round(layout.cellSize);
+      states.colors.push(JSON.stringify([readPixel(0), readPixel(cellSize * 2)]) === JSON.stringify([[x * 4, y * 4, 90], [(x + 2) * 4, y * 4, 90]]));
+    }
+    const sizeBefore = loupe.offsetWidth;
+    setZoom(1);
+    await sleep(100);
+    states.followsZoom = [sizeBefore > 200, loupe.offsetWidth];
+
+    setZoom(1);
+    move(1, 1);
+    states.outside = [loupe.classList.contains('is-visible'), previewBody.classList.contains('is-crosshair'), hoverInfo()];
+    states.largePixels = getLoupeLayout(60);
+    setPipetteMode(false);
+    states.closed = [loupe.classList.contains('is-visible'), previewBody.className];
+    return states;
+  });
+  assert.deepEqual(result, {
+    magnifications: [true, true, true, true, true, true, true],
+    sizes: [96, 96, 96, 96, 118, 198, 256],
+    colors: [true, true, true, true, true, true, true],
+    followsZoom: [true, 96],
+    outside: [false, true, '—'],
+    largePixels: null,
+    closed: [false, 'preview-body']
+  });
+});
+
 test('side-by-side comparison finds each difference', options, async () => {
   const labels = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, runWorkers }) => {
     const preview = document.getElementById('preview-image');

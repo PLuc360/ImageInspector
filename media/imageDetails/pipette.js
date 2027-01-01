@@ -52,27 +52,15 @@ function setPipetteMode(isEnabled) {
   }
   if (pipetteMode) {
     refreshPipetteImageBuffer();
-    if (previewBody) {
-      previewBody.classList.add('is-none');
-    }
-    if (pipetteZoomLoupe) {
-      pipetteZoomLoupe.classList.remove('is-hidden');
-      pipetteZoomLoupe.classList.add('is-visible');
-    }
     setPipetteHoverInfoVisible(true);
     resetPipetteHoverInfo();
   } else {
-    if (previewBody) {
-      previewBody.classList.remove('is-none');
-    }
     hidePipetteColorResult(true);
-    if (pipetteZoomLoupe) {
-      pipetteZoomLoupe.classList.add('is-hidden');
-      pipetteZoomLoupe.classList.remove('is-visible');
-    }
+    lastPipettePointer = null;
     setPipetteHoverInfoVisible(false);
     resetPipetteHoverInfo();
   }
+  updatePipetteLoupe();
 }
 
 /**
@@ -246,166 +234,213 @@ function getDynamicLoupeZoom(displayedZoom) {
 }
 
 /**
- * Positions the loupe canvas element so that it is centered on the given client coordinates.
+ * Returns the image pixel under a screen position.
  *
  * @param {number} clientX Pointer X position in viewport coordinates.
  * @param {number} clientY Pointer Y position in viewport coordinates.
+ * @returns {{ x: number; y: number } | null} Pixel position, or null outside the main image, the only one that can be read.
  */
-function positionLoupeAtPointer(clientX, clientY) {
-  if (!pipetteZoomLoupe) {
-    return;
+function getPipettePixel(clientX, clientY) {
+  const imageRect = image.getBoundingClientRect();
+  const isInsideImage = clientX >= imageRect.left
+    && clientX < Math.min(imageRect.right, getMainPaneRect().right)
+    && clientY >= imageRect.top
+    && clientY < imageRect.bottom;
+  if (!isInsideImage) {
+    return null;
   }
 
-  pipetteZoomLoupe.style.left = `${String(clientX - pipetteZoomLoupe.width / 2)}px`;
-  pipetteZoomLoupe.style.top = `${String(clientY - pipetteZoomLoupe.height / 2)}px`;
+  return {
+    x: clamp(Math.floor(((clientX - imageRect.left) / imageRect.width) * image.naturalWidth), 0, image.naturalWidth - 1),
+    y: clamp(Math.floor(((clientY - imageRect.top) / imageRect.height) * image.naturalHeight), 0, image.naturalHeight - 1)
+  };
 }
 
-// Render a local pixel loupe around the cursor when pipette mode is enabled.
-previewBody?.addEventListener('pointermove', (event) => {
-  if (!pipetteMode || !pipetteCanvas || !image || !pipetteZoomLoupe || !virtualLoupeCtx || !virtualLoupeCanvas) return;
-  const pipetteCtx = ensurePipetteBufferContext();
-  if (!pipetteCtx) {
-    return;
+/**
+ * Computes the size of the loupe and of each image pixel inside it.
+ *
+ * The loupe grows when needed to keep enough pixels around the center one.
+ *
+ * @param {number} displayedZoom Current rendered zoom (rendered px / natural px).
+ * @returns {{ size: number; cellSize: number } | null} Sizes in CSS pixels, or null when the image pixels are already as large as in the loupe.
+ */
+function getLoupeLayout(displayedZoom) {
+  const relativeZoom = clamp(getDynamicLoupeZoom(displayedZoom), loupeDynamicZoomMin, loupeDynamicZoomMax);
+  const cellSize = Math.min(
+    Math.max(loupeDiameter / loupeVirtualResolution, displayedZoom * relativeZoom),
+    LOUPE_MAX_SIZE_PX / LOUPE_MIN_PIXEL_COUNT
+  );
+  if (cellSize < displayedZoom * LOUPE_MIN_MAGNIFICATION) {
+    return null;
   }
 
-  const imageRect = image.getBoundingClientRect();
-  const isPointerInsideImage =
-    event.clientX >= imageRect.left &&
-    event.clientX < Math.min(imageRect.right, getMainPaneRect().right) &&
-    event.clientY >= imageRect.top &&
-    event.clientY < imageRect.bottom;
+  return { size: Math.max(loupeDiameter, cellSize * LOUPE_MIN_PIXEL_COUNT), cellSize };
+}
 
-  pipetteZoomLoupe.width = pipetteZoomLoupe.height = loupeDiameter;
-  const loupeCtx = pipetteZoomLoupe.getContext('2d', { willReadFrequently: true });
+/**
+ * Resizes the loupe canvas to the screen resolution and moves it.
+ *
+ * @param {number} left Left position in viewport coordinates.
+ * @param {number} top Top position in viewport coordinates.
+ * @param {number} size Width and height in CSS pixels.
+ * @returns {CanvasRenderingContext2D} Cleared context, in screen pixels.
+ */
+function prepareLoupeCanvas(left, top, size) {
+  pipetteZoomLoupe.width = pipetteZoomLoupe.height = Math.max(1, Math.round(size * window.devicePixelRatio));
+  pipetteZoomLoupe.style.width = pipetteZoomLoupe.style.height = `${String(size)}px`;
+  pipetteZoomLoupe.style.left = `${String(left)}px`;
+  pipetteZoomLoupe.style.top = `${String(top)}px`;
+  return pipetteZoomLoupe.getContext('2d');
+}
 
-  if (!isPointerInsideImage || imageRect.width <= 0 || imageRect.height <= 0) {
-    resetPipetteHoverInfo();
-    const center = Math.floor(pipetteZoomLoupe.width / 2) + 0.5;
-    loupeCtx.clearRect(0, 0, pipetteZoomLoupe.width, pipetteZoomLoupe.height);
-    loupeCtx.strokeStyle = '#f00';
-    loupeCtx.lineWidth = 0.5;
-    loupeCtx.beginPath();
-    loupeCtx.moveTo(center, 0);
-    loupeCtx.lineTo(center, pipetteZoomLoupe.height);
-    loupeCtx.moveTo(0, center);
-    loupeCtx.lineTo(pipetteZoomLoupe.width, center);
-    loupeCtx.stroke();
-    positionLoupeAtPointer(event.clientX, event.clientY);
-    pipetteZoomLoupe.style.display = 'block';
-    return;
+/**
+ * Draws a square frame visible on any color.
+ *
+ * @param {CanvasRenderingContext2D} context Loupe context.
+ * @param {number} start Left and top position of the framed area.
+ * @param {number} size Size of the framed area.
+ */
+function drawPixelFrame(context, start, size) {
+  const lineWidth = Math.max(1, Math.round(window.devicePixelRatio));
+  context.lineWidth = lineWidth;
+  for (const [color, inset] of [['#000', lineWidth / 2], ['#fff', lineWidth * 1.5]]) {
+    context.strokeStyle = color;
+    context.strokeRect(start + inset, start + inset, Math.max(0, size - inset * 2), Math.max(0, size - inset * 2));
   }
+}
 
-  pipetteZoomLoupe.style.display = 'block';
-  const normalizedX = (event.clientX - imageRect.left) / imageRect.width;
-  const normalizedY = (event.clientY - imageRect.top) / imageRect.height;
-  const sourcePointerX = clamp(normalizedX * image.naturalWidth, 0, image.naturalWidth);
-  const sourcePointerY = clamp(normalizedY * image.naturalHeight, 0, image.naturalHeight);
-  const x = clamp(Math.floor(normalizedX * image.naturalWidth), 0, image.naturalWidth - 1);
-  const y = clamp(Math.floor(normalizedY * image.naturalHeight), 0, image.naturalHeight - 1);
-  const hoveredPixelData = pipetteCtx.getImageData(x, y, 1, 1).data;
-  updatePipetteHoverInfo(x, y, hoveredPixelData);
-  const displayedZoom = Math.max(0.0001, imageRect.width / image.naturalWidth);
-  const loupeRelativeZoom = clamp(getDynamicLoupeZoom(displayedZoom), loupeDynamicZoomMin, loupeDynamicZoomMax);
-  const adjustedLoupeZoom = displayedZoom * loupeRelativeZoom;
-  const maxSourceSpan = Math.max(1, Math.min(image.naturalWidth, image.naturalHeight));
-  const sourceSpan = clamp(loupeDiameter / adjustedLoupeZoom, 1, maxSourceSpan);
-  loupeCtx.clearRect(0, 0, pipetteZoomLoupe.width, pipetteZoomLoupe.height);
-  // Keep a sub-pixel source window so zoom changes remain continuous.
-  const halfSourceSpan = sourceSpan / 2;
-  // Keep the loupe anchored to the exact hovered source coordinate.
-  const sourceCenterX = sourcePointerX;
-  const sourceCenterY = sourcePointerY;
-  const sourceLeft = sourceCenterX - halfSourceSpan;
-  const sourceTop = sourceCenterY - halfSourceSpan;
-  const sourceRight = sourceCenterX + halfSourceSpan;
-  const sourceBottom = sourceCenterY + halfSourceSpan;
+/**
+ * Draws the image pixels around the hovered one in a round loupe centered on the pointer.
+ *
+ * @param {{ x: number; y: number }} pixel Hovered image pixel.
+ * @param {{ size: number; cellSize: number }} layout Loupe sizes in CSS pixels.
+ */
+function drawLoupe(pixel, layout) {
+  const context = prepareLoupeCanvas(
+    lastPipettePointer.x - layout.size / 2,
+    lastPipettePointer.y - layout.size / 2,
+    layout.size
+  );
+  const size = pipetteZoomLoupe.width;
+  const ratio = window.devicePixelRatio;
+  // Whole screen pixels give every image pixel the same size.
+  const cellSize = Math.max(1, Math.round(layout.cellSize * ratio));
+  const sideCount = Math.ceil((size / cellSize - 1) / 2);
+  const centerStart = Math.round((size - cellSize) / 2);
+  const gridStart = centerStart - sideCount * cellSize;
+  const pixelCount = sideCount * 2 + 1;
 
-  const clippedSourceLeft = clamp(sourceLeft, 0, image.naturalWidth);
-  const clippedSourceTop = clamp(sourceTop, 0, image.naturalHeight);
-  const clippedSourceRight = clamp(sourceRight, 0, image.naturalWidth);
-  const clippedSourceBottom = clamp(sourceBottom, 0, image.naturalHeight);
-
-  const clippedSourceWidth = Math.max(0, clippedSourceRight - clippedSourceLeft);
-  const clippedSourceHeight = Math.max(0, clippedSourceBottom - clippedSourceTop);
-
-  const destinationLeft = ((clippedSourceLeft - sourceLeft) / sourceSpan) * loupeVirtualResolution;
-  const destinationTop = ((clippedSourceTop - sourceTop) / sourceSpan) * loupeVirtualResolution;
-  const destinationWidth = (clippedSourceWidth / sourceSpan) * loupeVirtualResolution;
-  const destinationHeight = (clippedSourceHeight / sourceSpan) * loupeVirtualResolution;
-
-  virtualLoupeCtx.clearRect(0, 0, loupeVirtualResolution, loupeVirtualResolution);
-  virtualLoupeCtx.imageSmoothingEnabled = false;
-  if (clippedSourceWidth > 0 && clippedSourceHeight > 0 && destinationWidth > 0 && destinationHeight > 0) {
-    virtualLoupeCtx.drawImage(
-      pipetteCanvas,
-      clippedSourceLeft,
-      clippedSourceTop,
-      clippedSourceWidth,
-      clippedSourceHeight,
-      destinationLeft,
-      destinationTop,
-      destinationWidth,
-      destinationHeight
-    );
-  }
-
-  loupeCtx.imageSmoothingEnabled = false;
-  loupeCtx.drawImage(
-    virtualLoupeCanvas,
-    0,
-    0,
-    loupeVirtualResolution,
-    loupeVirtualResolution,
-    0,
-    0,
-    pipetteZoomLoupe.width,
-    pipetteZoomLoupe.height
+  context.save();
+  context.beginPath();
+  context.arc(size / 2, size / 2, size / 2 - ratio, 0, Math.PI * 2);
+  context.clip();
+  // Shown outside the image and behind transparent pixels, instead of the page.
+  context.fillStyle = '#777';
+  context.fillRect(0, 0, size, size);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(
+    pipetteCanvas,
+    pixel.x - sideCount, pixel.y - sideCount, pixelCount, pixelCount,
+    gridStart, gridStart, pixelCount * cellSize, pixelCount * cellSize
   );
 
-  const pixelSize = pipetteZoomLoupe.width / loupeVirtualResolution;
-  const centerPixelIndex = Math.floor(loupeVirtualResolution / 2);
-  const circleRadiusInPixels = loupeVirtualResolution / 2;
-  const circleRadiusInCanvas = circleRadiusInPixels * pixelSize;
-
-  // Pixelated circular mask: remove pixels outside the radius.
-  for (let row = 0; row < loupeVirtualResolution; row += 1) {
-    for (let column = 0; column < loupeVirtualResolution; column += 1) {
-      const deltaX = column - centerPixelIndex;
-      const deltaY = row - centerPixelIndex;
-      const distance = Math.hypot(deltaX, deltaY);
-
-      if (distance > circleRadiusInPixels) {
-        loupeCtx.clearRect(column * pixelSize, row * pixelSize, pixelSize, pixelSize);
-      }
+  if (layout.cellSize >= LOUPE_GRID_MIN_CELL_PX) {
+    context.fillStyle = 'rgba(128, 128, 128, 0.4)';
+    for (let position = gridStart; position < size; position += cellSize) {
+      context.fillRect(position, 0, 1, size);
+      context.fillRect(0, position, size, 1);
     }
   }
 
-  // Draw a crosshair at the center.
-  loupeCtx.strokeStyle = '#f00';
-  loupeCtx.lineWidth = 0.5;
-  loupeCtx.beginPath();
-  const center = (centerPixelIndex + 0.5) * pixelSize;
-  loupeCtx.moveTo(center, center - circleRadiusInCanvas);
-  loupeCtx.lineTo(center, center + circleRadiusInCanvas);
-  loupeCtx.moveTo(center - circleRadiusInCanvas, center);
-  loupeCtx.lineTo(center + circleRadiusInCanvas, center);
-  loupeCtx.stroke();
-  positionLoupeAtPointer(event.clientX, event.clientY);
+  // Around the pixel rather than over it, so that its color stays visible.
+  const frameWidth = Math.max(1, Math.round(ratio)) * 2;
+  drawPixelFrame(context, centerStart - frameWidth, cellSize + frameWidth * 2);
+  context.restore();
+
+  context.beginPath();
+  context.arc(size / 2, size / 2, size / 2 - ratio, 0, Math.PI * 2);
+  context.lineWidth = 2 * ratio;
+  context.strokeStyle = '#fff';
+  context.stroke();
+}
+
+/**
+ * Frames the hovered pixel directly on the image, when it is too large for the loupe to help.
+ *
+ * @param {{ x: number; y: number }} pixel Hovered image pixel.
+ * @param {number} displayedZoom Current rendered zoom (rendered px / natural px).
+ */
+function drawHoveredPixelFrame(pixel, displayedZoom) {
+  const imageRect = image.getBoundingClientRect();
+  const context = prepareLoupeCanvas(
+    imageRect.left + pixel.x * displayedZoom,
+    imageRect.top + pixel.y * displayedZoom,
+    displayedZoom
+  );
+  drawPixelFrame(context, 0, pipetteZoomLoupe.width);
+}
+
+/**
+ * Updates the loupe, the cursor and the pixel information for the last pointer position.
+ */
+function updatePipetteLoupe() {
+  const pixel = pipetteMode && lastPipettePointer && image && pipetteCanvas && pipetteZoomLoupe
+    ? getPipettePixel(lastPipettePointer.x, lastPipettePointer.y)
+    : null;
+  const displayedZoom = getDisplayedZoom();
+  const layout = pixel ? getLoupeLayout(displayedZoom) : null;
+  pipetteZoomLoupe?.classList.toggle('is-visible', pixel !== null);
+  if (pipetteZoomLoupe) {
+    // The shadow would darken the pixel framed on the image.
+    pipetteZoomLoupe.style.filter = layout ? '' : 'none';
+  }
+  // The loupe replaces the cursor.
+  previewBody?.classList.toggle('is-none', layout !== null);
+  previewBody?.classList.toggle('is-crosshair', pipetteMode && layout === null);
+
+  const bufferContext = pixel ? ensurePipetteBufferContext() : null;
+  if (!bufferContext) {
+    resetPipetteHoverInfo();
+    return;
+  }
+
+  updatePipetteHoverInfo(pixel.x, pixel.y, bufferContext.getImageData(pixel.x, pixel.y, 1, 1).data);
+  if (layout) {
+    drawLoupe(pixel, layout);
+  } else {
+    drawHoveredPixelFrame(pixel, displayedZoom);
+  }
+}
+
+/**
+ * Updates the loupe on the next frame, after the image moved or was resized under the pointer.
+ */
+function requestPipetteLoupeUpdate() {
+  if (!pipetteMode || !lastPipettePointer || pipetteLoupeFrameId !== null) {
+    return;
+  }
+
+  pipetteLoupeFrameId = requestAnimationFrame(() => {
+    pipetteLoupeFrameId = null;
+    updatePipetteLoupe();
+  });
+}
+
+previewBody?.addEventListener('pointermove', (event) => {
+  if (pipetteMode) {
+    lastPipettePointer = { x: event.clientX, y: event.clientY };
+    updatePipetteLoupe();
+  }
 });
+
 // Hide the loupe when the pointer leaves the preview area.
 previewBody?.addEventListener('pointerleave', () => {
-  if (pipetteZoomLoupe) {
-    pipetteZoomLoupe.style.display = 'none';
-  }
   if (pipetteMode) {
-    resetPipetteHoverInfo();
+    lastPipettePointer = null;
+    updatePipetteLoupe();
   }
 });
-previewBody?.addEventListener('pointerenter', () => {
-  if (pipetteMode && pipetteZoomLoupe) {
-    pipetteZoomLoupe.style.display = 'block';
-  }
-});
+
 // Toggle pipette mode from the toolbar button.
 pipetteButton?.addEventListener('click', (event) => {
   stopEvent(event);
@@ -415,21 +450,17 @@ pipetteButton?.addEventListener('click', (event) => {
 // Pick a pixel color on click and copy it to the clipboard.
 previewBody?.addEventListener('click', (event) => {
   if (!pipetteMode || !pipetteCanvas || !image) return;
-  // Only the main image can be read.
-  if (isSideBySideCompareActive() && event.clientX > getMainPaneRect().right) return;
   const bufferContext = ensurePipetteBufferContext();
   if (!bufferContext) {
     return;
   }
 
-  // Compute click coordinates in image space.
-  const imageRect = image.getBoundingClientRect();
-  const normalizedX = (event.clientX - imageRect.left) / imageRect.width;
-  const normalizedY = (event.clientY - imageRect.top) / imageRect.height;
-  const x = clamp(Math.floor(normalizedX * image.naturalWidth), 0, image.naturalWidth - 1);
-  const y = clamp(Math.floor(normalizedY * image.naturalHeight), 0, image.naturalHeight - 1);
-  if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight) return;
-  const pixel = bufferContext.getImageData(x, y, 1, 1).data;
+  const position = getPipettePixel(event.clientX, event.clientY);
+  if (!position) {
+    return;
+  }
+
+  const pixel = bufferContext.getImageData(position.x, position.y, 1, 1).data;
   const hex = formatHexColor(pixel[0], pixel[1], pixel[2]);
   const pickedColor = formatPickedColor(pixel[0], pixel[1], pixel[2]);
   // Copy to clipboard.
@@ -454,7 +485,8 @@ previewBody?.addEventListener('click', (event) => {
     pipetteColorResult.style.display = 'block';
     pipetteColorResult.style.opacity = '1';
     // Place the bubble to the right of the loupe.
-    pipetteColorResult.style.left = (event.clientX + 48) + 'px';
+    const offset = Math.max(24, getLoupeLayout(getDisplayedZoom())?.size / 2 || 0);
+    pipetteColorResult.style.left = (event.clientX + offset) + 'px';
     pipetteColorResult.style.top = (event.clientY - 24) + 'px';
     pipetteColorResult.textContent = '';
 
