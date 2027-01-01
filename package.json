@@ -222,6 +222,24 @@
         "key": "ctrl+0",
         "mac": "cmd+0",
         "when": "activeCustomEditorId == imageInspector.previewEditor"
+      },
+      {
+        "command": "imageInspector.zoomReset",
+        "key": "ctrl+numpad0",
+        "mac": "cmd+numpad0",
+        "when": "activeCustomEditorId == imageInspector.previewEditor"
+      },
+      {
+        "command": "imageInspector.zoomIn",
+        "key": "ctrl+shift+=",
+        "mac": "cmd+shift+=",
+        "when": "activeCustomEditorId == imageInspector.previewEditor"
+      },
+      {
+        "command": "imageInspector.zoomOut",
+        "key": "ctrl+shift+-",
+        "mac": "cmd+shift+-",
+        "when": "activeCustomEditorId == imageInspector.previewEditor"
       }
     ],
     "menus": {

@@ -3,11 +3,11 @@
  */
 
 bindPressAndHoldAction(zoomInButton, () => {
-  applyZoomDelta(ZOOM_STEP);
+  zoomBy(ZOOM_STEP_FACTOR);
 });
 
 bindPressAndHoldAction(zoomOutButton, () => {
-  applyZoomDelta(-ZOOM_STEP);
+  zoomBy(1 / ZOOM_STEP_FACTOR);
 });
 
 bindClickAction(zoomResetButton, () => {
@@ -16,6 +16,18 @@ bindClickAction(zoomResetButton, () => {
 
 bindClickAction(zoomFitButton, () => {
   setFitMode();
+});
+
+zoomLevelSelect?.addEventListener('change', () => {
+  const { value } = zoomLevelSelect;
+  // The list always shows the current level, and gives the keyboard back to the image.
+  zoomLevelSelect.selectedIndex = 0;
+  zoomLevelSelect.blur();
+  if (value === 'fit') {
+    setFitMode();
+  } else {
+    setZoom(Number(value) * getActualSizeZoom());
+  }
 });
 
 bindClickAction(customBackgroundToggleButton, () => {

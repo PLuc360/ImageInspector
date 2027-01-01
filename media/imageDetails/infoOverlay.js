@@ -241,6 +241,4 @@ function handleWindowBlur() {
   if (isDraggingCompareDivider) {
     endCompareDividerDrag();
   }
-
-  disablePreviewWheelZoomListener();
 }

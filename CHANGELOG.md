@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+### Added
+- The zoom level in the toolbar is now a list to choose fit mode or a level from 25% to 1600%. It also shows the actual percentage in fit mode.
+- The image can now be moved with the middle mouse button, even while cropping.
+
+### Changed
+- Zooming now keeps the point under the pointer in place, or the center of the view with the buttons and the keyboard.
+- Each zoom step is now proportional (20%) instead of a fixed 10 points, and zooming stops on 100% when crossing it.
+- 100% now shows one image pixel on one screen pixel, even when the system or VS Code enlarges the display.
+- Double-clicking in fit mode now shows the clicked point at 100%.
+
+### Fixed
+- Pinching on a touchpad now zooms, and small touchpad movements no longer count as full zoom steps.
+- `Ctrl`/`Cmd` + wheel now works even when the image does not have the keyboard focus.
+- `Ctrl`/`Cmd` zoom shortcuts no longer zoom twice, and the variants with `Shift` or `Numpad 0` no longer zoom the VS Code window instead.
+- Zooming out of a very large image in fit mode no longer enlarges it.
+- `Ctrl+F` and typing in a toolbar list no longer switch to fit mode.
+
 ## [1.23.0] - 2027-01-01
 ### Added
 - Crop: the selection can now be resized by dragging any point of its edges.

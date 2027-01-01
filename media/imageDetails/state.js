@@ -5,11 +5,12 @@
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : undefined;
 const layoutElement = document.querySelector('.layout');
 const pipetteZoomLoupe = document.getElementById('pipette-zoom-loupe');
-const ZOOM_STEP = 0.1;
+// Zoom limits are ratios between screen pixels and image pixels.
+const ZOOM_STEP_FACTOR = 1.2;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 32;
 const HOLD_REPEAT_DELAY_MS = 250;
-const HOLD_REPEAT_INTERVAL_MS = 90;
+const HOLD_REPEAT_INTERVAL_MS = 150;
 const DEFAULT_LOUPE_DIAMETER = 96;
 const DEFAULT_LOUPE_VIRTUAL_RESOLUTION = 25;
 const DEFAULT_LOUPE_ZOOM_AT_MIN_IMAGE_ZOOM = 6;
@@ -34,6 +35,7 @@ const zoomToolbar = document.querySelector('.zoom-toolbar');
 const infoOverlay = document.getElementById('info-overlay');
 const infoOverlayHandle = document.getElementById('info-overlay-handle');
 const zoomLabel = document.getElementById('zoom-label');
+const zoomLevelSelect = document.getElementById('zoom-level');
 const zoomInButton = document.getElementById('zoom-in');
 const zoomOutButton = document.getElementById('zoom-out');
 const zoomResetButton = document.getElementById('zoom-reset');
@@ -130,7 +132,9 @@ const CROP_RATIO_STORAGE_KEY = 'imageDetails.cropRatio';
 const CROP_DRAW_THRESHOLD_PX = 4;
 const CROP_OVERLAY_LABEL_MARGIN_PX = 5;
 
+// Ratio between CSS pixels and image pixels, see getActualSizeZoom().
 let zoom = 1;
+let lastPixelRatio = window.devicePixelRatio;
 let fitMode = false;
 let isDragging = false;
 let dragStartX = 0;

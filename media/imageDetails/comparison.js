@@ -45,7 +45,7 @@ function getMainPaneRect() {
  * placed one half apart, so they always show the same region.
  */
 function layoutSideBySideImages() {
-  const { clientWidth: imageWidth, clientHeight: imageHeight } = image;
+  const { width: imageWidth, height: imageHeight } = image.getBoundingClientRect();
   if (imageWidth <= 0 || imageHeight <= 0) {
     return;
   }
@@ -177,8 +177,7 @@ function applyCompareSplit() {
   compareDivider.classList.remove('is-hidden');
   compareDivider.classList.toggle('is-horizontal', compareOrientation === 'horizontal');
 
-  const renderedWidth = image.clientWidth;
-  const renderedHeight = image.clientHeight;
+  const { width: renderedWidth, height: renderedHeight } = image.getBoundingClientRect();
   if (renderedWidth <= 0 || renderedHeight <= 0) {
     return;
   }

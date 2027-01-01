@@ -18,8 +18,9 @@ window.addEventListener('keydown', (event) => {
   const key = event.key;
   const code = event.code;
   const hasCtrlOrMeta = event.ctrlKey || event.metaKey;
+  const isInList = event.target instanceof HTMLSelectElement;
 
-  if (cropMode && key === 'Enter' && event.target !== cropRatioSelect) {
+  if (cropMode && key === 'Enter' && !isInList) {
     event.preventDefault();
     applyCropDraftSelection();
     return;
@@ -51,28 +52,31 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
-  if ((hasCtrlOrMeta && (key === '+' || key === '=' || code === 'NumpadAdd')) || key === '+') {
-    event.preventDefault();
-    applyZoomDelta(ZOOM_STEP);
-    return;
-  }
+  // Shortcuts with Ctrl or Cmd are VS Code keybindings. VS Code receives every key, so handling them here would zoom twice.
+  if (!hasCtrlOrMeta && !event.altKey && !isInList) {
+    if (key === '+') {
+      event.preventDefault();
+      zoomBy(ZOOM_STEP_FACTOR);
+      return;
+    }
 
-  if ((hasCtrlOrMeta && (key === '-' || code === 'NumpadSubtract')) || key === '-') {
-    event.preventDefault();
-    applyZoomDelta(-ZOOM_STEP);
-    return;
-  }
+    if (key === '-') {
+      event.preventDefault();
+      zoomBy(1 / ZOOM_STEP_FACTOR);
+      return;
+    }
 
-  if ((hasCtrlOrMeta && key === '0') || code === 'Digit0' || code === 'Numpad0') {
-    event.preventDefault();
-    resetZoom();
-    return;
-  }
+    if (code === 'Digit0' || code === 'Numpad0') {
+      event.preventDefault();
+      resetZoom();
+      return;
+    }
 
-  if (key.toLowerCase() === 'f') {
-    event.preventDefault();
-    setFitMode();
-    return;
+    if (key.toLowerCase() === 'f') {
+      event.preventDefault();
+      setFitMode();
+      return;
+    }
   }
 
   if (key === 'Escape' && selectionMode) {
@@ -182,10 +186,10 @@ window.addEventListener('message', (event) => {
 
   switch (message.type) {
     case 'zoom-in':
-      applyZoomDelta(ZOOM_STEP);
+      zoomBy(ZOOM_STEP_FACTOR);
       break;
     case 'zoom-out':
-      applyZoomDelta(-ZOOM_STEP);
+      zoomBy(1 / ZOOM_STEP_FACTOR);
       break;
     case 'zoom-reset':
       resetZoom();
@@ -343,6 +347,7 @@ overviewMapImage?.addEventListener('pointercancel', (event) => {
 });
 
 window.addEventListener('resize', () => {
+  handlePixelRatioChange();
   if (!infoOverlay) {
     return;
   }

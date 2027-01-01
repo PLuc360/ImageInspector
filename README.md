@@ -96,11 +96,15 @@ Active when the Image Inspector custom editor is focused:
 
 - Ctrl/Cmd + = or Numpad Add: zoom in
 - Ctrl/Cmd + - or Numpad Subtract: zoom out
-- Ctrl/Cmd + 0: reset zoom to 100%
+- Ctrl/Cmd + 0 or Numpad 0: reset zoom to 100%
 
 Webview shortcuts:
 
 - F: return to fit mode
+- \+, - and 0: zoom in, zoom out and reset zoom to 100%
+- Ctrl/Cmd + wheel, or pinch on a touchpad: zoom around the pointer
+- Double-click: switch between fit mode and 100% on the clicked point
+- Middle mouse button: move the image
 - Left/Right arrows: previous/next image of the gallery, also selected in the gallery
 - Delete (Cmd + Backspace on macOS), or the trash button in the toolbar: move the displayed image to the trash and show the next one
 
@@ -108,7 +112,8 @@ Webview shortcuts:
 
 ### Zoom and navigation
 
-- Incremental zoom with + and - controls
+- Proportional zoom around the pointer, or around the center of the view with the + and - controls
+- Zoom level list in the toolbar, 100% being one image pixel on one screen pixel
 - Press-and-hold on + and - for continuous zoom
 - Panning when zoom exceeds visible area
 - Rectangle-based zoom selection
@@ -391,11 +396,15 @@ Actifs quand le custom editor Image Inspector est focus:
 
 - Ctrl/Cmd + = ou Numpad Add: zoom avant
 - Ctrl/Cmd + - ou Numpad Subtract: zoom arrière
-- Ctrl/Cmd + 0: zoom 100%
+- Ctrl/Cmd + 0 ou Numpad 0: zoom 100%
 
 Raccourcis dans le webview:
 
 - F: retour en mode Fit
+- \+, - et 0: zoom avant, zoom arrière et zoom 100%
+- Ctrl/Cmd + molette, ou pincement sur un pavé tactile: zoom autour du pointeur
+- Double-clic: bascule entre le mode Fit et 100% sur le point cliqué
+- Bouton central de la souris: déplacer l'image
 - Flèches gauche/droite: image précédente/suivante de la galerie, aussi sélectionnée dans la galerie
 - Suppr (Cmd + Retour arrière sur macOS), ou le bouton corbeille de la toolbar: mettre l'image affichée à la corbeille et passer à la suivante
 
@@ -403,7 +412,8 @@ Raccourcis dans le webview:
 
 ### Zoom et navigation
 
-- Zoom progressif avec boutons + et -
+- Zoom proportionnel autour du pointeur, ou du centre de la vue avec les boutons + et -
+- Liste des niveaux de zoom dans la toolbar, 100% correspondant à un pixel d'image par pixel d'écran
 - Press-and-hold sur + et - pour zoom continu
 - Pan (déplacement) dans l'image quand le zoom dépasse la zone visible
 - Zoom de sélection via rectangle

@@ -458,6 +458,7 @@ body {
   color: var(--vscode-button-foreground);
 }
 
+.zoom-toolbar #zoom-level,
 .zoom-toolbar #crop-ratio {
   height: 26px;
   border: 1px solid var(--toolbar-control-border-color);
@@ -468,6 +469,20 @@ body {
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+.zoom-toolbar #zoom-level {
+  width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Without its arrow, a list keeps a vertical toolbar narrow. */
+.zoom-toolbar.toolbar-pos-left :is(#zoom-level, #crop-ratio),
+.zoom-toolbar.toolbar-pos-right :is(#zoom-level, #crop-ratio) {
+  appearance: none;
+  width: 50px;
+  padding: 0;
+  text-align: center;
 }
 
 .zoom-toolbar #crop-sensitivity {
@@ -527,19 +542,6 @@ body {
   100% {
     box-shadow: 0 0 0 6px rgba(var(--toolbar-green-accent-rgb), 0);
   }
-}
-
-.zoom-label {
-  min-width: 44px;
-  text-align: center;
-  color: var(--vscode-descriptionForeground);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.82rem;
-}
-
-.zoom-toolbar.toolbar-pos-left .zoom-label,
-.zoom-toolbar.toolbar-pos-right .zoom-label {
-  min-width: 0;
 }
 
 .compare-controls {

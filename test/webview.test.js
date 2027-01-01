@@ -480,6 +480,124 @@ test('side-by-side comparison finds each difference', options, async () => {
   assert.deepEqual(labels, ['0/0', '1/2', '2/2']);
 });
 
+test('zooming keeps the anchor in place and uses proportional steps', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post }) => {
+    const shown = document.getElementById('preview-image');
+    const loadImage = async (width, height) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      shown.src = canvas.toDataURL();
+      await new Promise((resolve) => shown.addEventListener('load', resolve, { once: true }));
+      await sleep(100);
+    };
+    const point = ({ x, y }) => {
+      const rect = shown.getBoundingClientRect();
+      return [(x - rect.left) / getDisplayedZoom(), (y - rect.top) / getDisplayedZoom()];
+    };
+    const isNear = (first, second, tolerance) => first.every((value, axis) => Math.abs(value - second[axis]) <= tolerance);
+    const wheel = (position, deltaY) => shown.dispatchEvent(new WheelEvent('wheel', {
+      clientX: position.x, clientY: position.y, deltaY, ctrlKey: true, bubbles: true, cancelable: true
+    }));
+    const readLevel = () => zoomLabel.textContent;
+    const press = (key, options) => {
+      (options?.target ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }));
+    };
+    const states = {};
+    await loadImage(3000, 2000);
+    const pane = getMainPaneRect();
+    const pointer = { x: pane.left + pane.width * 0.6, y: pane.top + pane.height * 0.55 };
+    states.fitLabel = /^Fit \d+%$/.test(readLevel());
+
+    // No key was pressed before: a pinch does not send any.
+    const start = point(pointer);
+    const levels = [];
+    for (let step = 0; step < 14; step += 1) {
+      wheel(pointer, -100);
+      levels.push(readLevel());
+    }
+    states.stopsOnActualSize = levels.includes('100%');
+    states.wheelAnchor = isNear(point(pointer), start, 5);
+    setZoom(1);
+    for (let step = 0; step < 6; step += 1) {
+      wheel(pointer, -1);
+    }
+    states.touchpad = readLevel();
+
+    setZoom(1);
+    // Measured with the scrollbars, which reduce the view.
+    const view = getMainPaneRect();
+    const center = { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+    const middle = point(center);
+    document.getElementById('zoom-in').click();
+    document.getElementById('zoom-in').click();
+    states.buttons = [readLevel(), isNear(point(center), middle, 2)];
+
+    setFitMode();
+    await sleep(50);
+    const clicked = point(pointer);
+    shown.dispatchEvent(new MouseEvent('dblclick', { clientX: pointer.x, clientY: pointer.y, bubbles: true, cancelable: true }));
+    states.doubleClick = [readLevel(), isNear(point(pointer), clicked, 3)];
+
+    // VS Code sends these shortcuts as commands.
+    press('=', { ctrlKey: true });
+    press('f', { ctrlKey: true });
+    press('f', { target: document.getElementById('crop-ratio') });
+    states.ignoredKeys = readLevel();
+    post({ type: 'zoom-in' });
+    await sleep(50);
+    states.command = readLevel();
+    press('0', { code: 'Digit0' });
+    states.key = readLevel();
+    zoomLevelSelect.value = '4';
+    zoomLevelSelect.dispatchEvent(new Event('change'));
+    states.list = [readLevel(), zoomLevelSelect.selectedOptions[0].textContent];
+
+    Element.prototype.setPointerCapture = () => {};
+    setCropMode(true);
+    const scroll = [preview.scrollLeft, preview.scrollTop];
+    const box = document.getElementById('crop-selection-box');
+    box.dispatchEvent(new PointerEvent('pointerdown', { button: 1, clientX: 300, clientY: 300, pointerId: 1, bubbles: true }));
+    previewBody.dispatchEvent(new PointerEvent('pointermove', { clientX: 260, clientY: 270, pointerId: 1, bubbles: true }));
+    previewBody.dispatchEvent(new PointerEvent('pointerup', { clientX: 260, clientY: 270, pointerId: 1, bubbles: true }));
+    states.middleButton = [preview.scrollLeft - scroll[0], preview.scrollTop - scroll[1], isFullImageCrop(cropDraftBounds)];
+    setCropMode(false);
+
+    // On a display enlarged by 150%, one image pixel takes 1/1.5 CSS pixel.
+    setZoom(1);
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1.5, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    states.scaled = [readLevel(), Math.round(shown.getBoundingClientRect().width)];
+    resetZoom();
+    states.scaled.push(readLevel(), Math.round(shown.getBoundingClientRect().width));
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+
+    await loadImage(16000, 100);
+    setFitMode();
+    await sleep(50);
+    const fitZoom = getDisplayedZoom();
+    zoomBy(1 / ZOOM_STEP_FACTOR);
+    states.hugeImage = Math.abs(getDisplayedZoom() / fitZoom - 1) < 0.01;
+    return states;
+  });
+  assert.deepEqual(result, {
+    fitLabel: true,
+    stopsOnActualSize: true,
+    wheelAnchor: true,
+    touchpad: '106%',
+    buttons: ['144%', true],
+    doubleClick: ['100%', true],
+    ignoredKeys: '100%',
+    command: '120%',
+    key: '100%',
+    list: ['400%', '400%'],
+    middleButton: [40, 30, true],
+    scaled: ['100%', 2000, '100%', 2000],
+    hugeImage: true
+  });
+});
+
 test('side-by-side images show the same region when zoomed', options, async () => {
   const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post }) => {
     const images = ['preview-image', 'compare-image'].map((id) => document.getElementById(id));

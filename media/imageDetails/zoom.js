@@ -119,30 +119,18 @@ function zoomToSelection(startClientX, startClientY, endClientX, endClientY) {
 
   const targetZoomForWidth = pane.width / selectedNaturalWidth;
   const targetZoomForHeight = pane.height / selectedNaturalHeight;
-  const targetZoom = clamp(Math.min(targetZoomForWidth, targetZoomForHeight), MIN_ZOOM, MAX_ZOOM);
 
   const selectionCenterClientX = (clampedStartX + clampedEndX) / 2;
   const selectionCenterClientY = (clampedStartY + clampedEndY) / 2;
   const selectionCenterNaturalX = (selectionCenterClientX - imageRect.left) / currentZoom;
   const selectionCenterNaturalY = (selectionCenterClientY - imageRect.top) / currentZoom;
 
-  setZoom(targetZoom);
-
-  requestAnimationFrame(() => {
-    if (!image || !preview) {
-      return;
-    }
-
-    const nextImageRect = image.getBoundingClientRect();
-    const nextPane = getMainPaneRect();
-    const targetClientX = nextImageRect.left + selectionCenterNaturalX * targetZoom;
-    const targetClientY = nextImageRect.top + selectionCenterNaturalY * targetZoom;
-    const viewportCenterX = nextPane.left + nextPane.width / 2;
-    const viewportCenterY = nextPane.top + nextPane.height / 2;
-
-    preview.scrollLeft += targetClientX - viewportCenterX;
-    preview.scrollTop += targetClientY - viewportCenterY;
-  });
+  setZoom(Math.min(targetZoomForWidth, targetZoomForHeight));
+  const nextPane = getMainPaneRect();
+  scrollToImagePoint(
+    { x: selectionCenterNaturalX, y: selectionCenterNaturalY },
+    { x: nextPane.left + nextPane.width / 2, y: nextPane.top + nextPane.height / 2 }
+  );
 }
 
 /**
@@ -180,6 +168,18 @@ function endPreviewDrag(pointerId) {
 }
 
 /**
+ * Returns the zoom that makes the whole image fit in the view.
+ *
+ * @returns {number} Ratio between CSS pixels and image pixels.
+ */
+function getFitZoom() {
+  const { width, height } = getMainPaneRect();
+  const marginPx = isSideBySideCompareActive() ? 12 : 0;
+  const fitZoom = Math.min((width - marginPx) / image.naturalWidth, (height - marginPx) / image.naturalHeight);
+  return Number.isFinite(fitZoom) && fitZoom > 0 ? fitZoom : 1;
+}
+
+/**
  * Calculates and applies the fit-to-viewport size for the preview image(s).
  */
 function applyFitSizing() {
@@ -194,19 +194,14 @@ function applyFitSizing() {
     return;
   }
 
-  const { width: viewportWidth, height: viewportHeight } = getMainPaneRect();
-  const sideBySideActive = isSideBySideCompareActive();
-  const marginPx = sideBySideActive ? 12 : 0;
-  const fitScale = Math.min((viewportWidth - marginPx) / naturalWidth, (viewportHeight - marginPx) / naturalHeight);
-  const safeScale = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 1;
-  const fitWidth = Math.max(1, Math.round(naturalWidth * safeScale));
+  const fitWidth = Math.max(1, Math.round(naturalWidth * getFitZoom()));
 
   image.style.width = `${String(fitWidth)}px`;
   if (compareImage) {
     compareImage.style.width = `${String(fitWidth)}px`;
   }
 
-  if (sideBySideActive) {
+  if (isSideBySideCompareActive()) {
     applyCompareSplit();
   } else {
     previewBody.style.width = '100%';
@@ -241,6 +236,14 @@ function updatePanAvailability(resetScrollWhenNotPannable) {
 }
 
 /**
+ * Displays the current zoom level.
+ */
+function updateZoomLabel() {
+  const percentage = `${String(Math.round((getDisplayedZoom() / getActualSizeZoom()) * 100))}%`;
+  zoomLabel.textContent = fitMode ? `Fit ${percentage}` : percentage;
+}
+
+/**
  * Refreshes the zoom label, image dimensions, compare split and overview map to reflect
  * the current zoom/fit state.
  */
@@ -249,21 +252,24 @@ function updateView() {
     return;
   }
 
+  if (fitReflowFrameId !== null) {
+    cancelAnimationFrame(fitReflowFrameId);
+    fitReflowFrameId = null;
+  }
+
   if (fitMode) {
     applyFitSizing();
     updatePanAvailability(true);
 
-    if (fitReflowFrameId !== null) {
-      cancelAnimationFrame(fitReflowFrameId);
-    }
     fitReflowFrameId = requestAnimationFrame(() => {
       applyFitSizing();
       applyCompareSplit();
       updatePanAvailability(false);
+      updateZoomLabel();
       fitReflowFrameId = null;
     });
 
-    zoomLabel.textContent = 'Fit';
+    updateZoomLabel();
     applyCompareSplit();
     requestOverviewMapViewportUpdate();
     renderCropSelectionBox();
@@ -271,7 +277,9 @@ function updateView() {
   }
 
   if (image.naturalWidth > 0) {
-    const renderedWidth = Math.round(image.naturalWidth * zoom);
+    // A whole number of screen pixels keeps the image sharp at 100%.
+    const actualSizeZoom = getActualSizeZoom();
+    const renderedWidth = Math.max(1, Math.round((image.naturalWidth * zoom) / actualSizeZoom)) * actualSizeZoom;
     image.style.width = `${String(renderedWidth)}px`;
     if (compareImage) {
       compareImage.style.width = `${String(renderedWidth)}px`;
@@ -285,21 +293,65 @@ function updateView() {
   }
   updatePanAvailability(true);
 
-  zoomLabel.textContent = `${String(Math.round(zoom * 100))}%`;
+  updateZoomLabel();
   applyCompareSplit();
   requestOverviewMapViewportUpdate();
   renderCropSelectionBox();
 }
 
 /**
- * Sets an explicit zoom level, exiting fit mode.
+ * Returns the zoom that displays one image pixel on one screen pixel.
  *
- * @param {number} nextZoom Desired zoom level (clamped to [MIN_ZOOM, MAX_ZOOM]).
+ * It differs from 1 when the system or VS Code enlarges the display.
+ *
+ * @returns {number} Ratio between CSS pixels and image pixels.
  */
-function setZoom(nextZoom) {
+function getActualSizeZoom() {
+  return 1 / (window.devicePixelRatio || 1);
+}
+
+/**
+ * Scrolls the preview to bring an image point under a screen position, as far as the scroll area allows.
+ *
+ * @param {{ x: number; y: number }} imagePoint Point in image pixels.
+ * @param {{ x: number; y: number }} position Position in viewport coordinates.
+ */
+function scrollToImagePoint(imagePoint, position) {
+  const imageRect = image.getBoundingClientRect();
+  const displayedZoom = getDisplayedZoom();
+  preview.scrollLeft += imageRect.left + imagePoint.x * displayedZoom - position.x;
+  preview.scrollTop += imageRect.top + imagePoint.y * displayedZoom - position.y;
+}
+
+/**
+ * Sets an explicit zoom level, exiting fit mode. The image point under the anchor stays in place.
+ *
+ * @param {number} nextZoom Wanted ratio between CSS pixels and image pixels.
+ * @param {{ x: number; y: number } | null} [anchor] Fixed position in viewport coordinates, the center of the view by default.
+ */
+function setZoom(nextZoom, anchor = null) {
+  if (!image || !preview) {
+    return;
+  }
+
+  const pane = getMainPaneRect();
+  const position = anchor ? { ...anchor } : { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 };
+  if (isSideBySideCompareActive() && position.x > pane.right) {
+    // The right image shows the same region as the left one.
+    position.x -= pane.width + SIDE_BY_SIDE_GAP_PX;
+  }
+
+  const imagePoint = getNaturalImagePointFromClient(position.x, position.y);
+  const actualSizeZoom = getActualSizeZoom();
+  const fitZoom = getFitZoom();
+  // Very large or very small images can fit the view outside the usual limits.
+  zoom = clamp(nextZoom, Math.min(MIN_ZOOM * actualSizeZoom, fitZoom), Math.max(MAX_ZOOM * actualSizeZoom, fitZoom));
   fitMode = false;
-  zoom = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
   updateView();
+
+  if (imagePoint) {
+    scrollToImagePoint(imagePoint, position);
+  }
 }
 
 /**
@@ -321,21 +373,39 @@ function getDisplayedZoom() {
 }
 
 /**
- * Increments or decrements the current zoom by the given delta, exiting fit mode.
+ * Multiplies the current zoom, exiting fit mode. Crossing 100% stops on it.
  *
- * @param {number} delta Zoom delta to apply (positive = zoom in).
+ * @param {number} factor Zoom factor, above 1 to zoom in.
+ * @param {{ x: number; y: number } | null} [anchor] Fixed position in viewport coordinates, the center of the view by default.
  */
-function applyZoomDelta(delta) {
-  const baseZoom = fitMode ? getDisplayedZoom() : zoom;
-  setZoom(baseZoom + delta);
+function zoomBy(factor, anchor = null) {
+  const currentZoom = fitMode ? getDisplayedZoom() : zoom;
+  const nextZoom = currentZoom * factor;
+  const actualSizeZoom = getActualSizeZoom();
+  const isActualSize = Math.abs(currentZoom / actualSizeZoom - 1) < 1e-6;
+  const crossesActualSize = (currentZoom < actualSizeZoom) !== (nextZoom < actualSizeZoom);
+  setZoom(!isActualSize && crossesActualSize ? actualSizeZoom : nextZoom, anchor);
 }
 
 /**
- * Resets zoom to 100% and exits fit mode.
+ * Shows the image at 100%, one image pixel on one screen pixel.
+ *
+ * @param {{ x: number; y: number } | null} [anchor] Fixed position in viewport coordinates, the center of the view by default.
  */
-function resetZoom() {
-  fitMode = false;
-  zoom = 1;
+function resetZoom(anchor = null) {
+  setZoom(getActualSizeZoom(), anchor);
+}
+
+/**
+ * Keeps the zoom percentage when the display scale changes, for example on another screen.
+ */
+function handlePixelRatioChange() {
+  if (window.devicePixelRatio === lastPixelRatio) {
+    return;
+  }
+
+  zoom *= lastPixelRatio / window.devicePixelRatio;
+  lastPixelRatio = window.devicePixelRatio;
   updateView();
 }
 
@@ -349,10 +419,12 @@ function setFitMode() {
 
 /**
  * Toggles the current image view between fit mode and 100% zoom.
+ *
+ * @param {{ x: number; y: number }} anchor Position to keep in place, in viewport coordinates.
  */
-function toggleFitAndActualSize() {
+function toggleFitAndActualSize(anchor) {
   if (fitMode) {
-    resetZoom();
+    resetZoom(anchor);
     return;
   }
 
@@ -425,7 +497,7 @@ function applyInitialViewModeForCurrentImage(token, attempt = 0) {
     if (attempt >= 12) {
       // Safe fallback when layout info is still unavailable.
       fitMode = true;
-      zoom = 1;
+      zoom = getActualSizeZoom();
       updateView();
       return;
     }
@@ -436,9 +508,9 @@ function applyInitialViewModeForCurrentImage(token, attempt = 0) {
     return;
   }
 
-  const shouldUse100Percent = naturalWidth <= viewportWidth && naturalHeight <= viewportHeight;
-  fitMode = !shouldUse100Percent;
-  zoom = 1;
+  const actualSizeZoom = getActualSizeZoom();
+  fitMode = naturalWidth * actualSizeZoom > viewportWidth || naturalHeight * actualSizeZoom > viewportHeight;
+  zoom = actualSizeZoom;
   updateView();
 }
 

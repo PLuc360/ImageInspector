@@ -2,10 +2,11 @@
  * Mouse interactions with the preview.
  */
 
-let isPreviewWheelZoomListenerActive = false;
+const MIDDLE_BUTTON = 1;
 
 /**
- * Handles Ctrl/Cmd + wheel zoom on the preview area.
+ * Zooms around the pointer with Ctrl/Cmd + wheel, or with a pinch, which browsers report the same way.
+ *
  * @param {WheelEvent} event Wheel event from the preview area.
  */
 function handlePreviewWheelZoom(event) {
@@ -16,8 +17,13 @@ function handlePreviewWheelZoom(event) {
   if (event.cancelable) {
     event.preventDefault();
   }
-  const direction = event.deltaY < 0 ? 1 : -1;
-  applyZoomDelta(direction * ZOOM_STEP);
+  if (event.deltaY === 0 || isDragging || cropInteractionPointerId !== null) {
+    return;
+  }
+
+  // Touchpads send many small movements, a mouse wheel notch is limited to one zoom step.
+  const factor = clamp(Math.exp(-event.deltaY / 100), 1 / ZOOM_STEP_FACTOR, ZOOM_STEP_FACTOR);
+  zoomBy(factor, { x: event.clientX, y: event.clientY });
 }
 
 /**
@@ -35,49 +41,24 @@ function handleCropBoxWheel(event) {
 }
 
 /**
- * Enables non-passive wheel zoom handling only while modifiers are active.
+ * Starts moving the image with the pointer, when it is larger than the view.
+ *
+ * @param {PointerEvent} event Pointer event that begins the movement.
  */
-function enablePreviewWheelZoomListener() {
-  if (isPreviewWheelZoomListenerActive || !preview) {
+function startPreviewPan(event) {
+  updatePanAvailability(false);
+  if (!preview.classList.contains('pan-enabled')) {
     return;
   }
 
-  preview.addEventListener('wheel', handlePreviewWheelZoom, { passive: false });
-  isPreviewWheelZoomListenerActive = true;
-}
-
-/**
- * Disables the non-passive wheel zoom handler when no longer needed.
- */
-function disablePreviewWheelZoomListener() {
-  if (!isPreviewWheelZoomListenerActive || !preview) {
-    return;
-  }
-
-  preview.removeEventListener('wheel', handlePreviewWheelZoom);
-  isPreviewWheelZoomListenerActive = false;
-}
-
-/**
- * Enables preview wheel-zoom handling while Ctrl or Cmd is pressed.
- *
- * @param {KeyboardEvent} event Keyboard event.
- */
-function handlePreviewWheelModifierKeyDown(event) {
-  if (event.key === 'Control' || event.key === 'Meta') {
-    enablePreviewWheelZoomListener();
-  }
-}
-
-/**
- * Disables preview wheel-zoom handling when modifier keys are released.
- *
- * @param {KeyboardEvent} event Keyboard event.
- */
-function handlePreviewWheelModifierKeyUp(event) {
-  if ((event.key === 'Control' || event.key === 'Meta') && !event.ctrlKey && !event.metaKey) {
-    disablePreviewWheelZoomListener();
-  }
+  isDragging = true;
+  dragStartX = event.clientX;
+  dragStartY = event.clientY;
+  dragStartScrollLeft = preview.scrollLeft;
+  dragStartScrollTop = preview.scrollTop;
+  preview.classList.add('dragging');
+  previewBody.setPointerCapture(event.pointerId);
+  event.preventDefault();
 }
 
 /**
@@ -88,11 +69,16 @@ function handlePreviewPointerFocus() {
 }
 
 /**
- * Starts crop drawing, zoom selection, or panning when the preview is pressed.
+ * Starts crop drawing, zoom selection, or panning when the preview is pressed. The middle button always pans.
  *
  * @param {PointerEvent} event Pointer event originating from the preview body.
  */
 function handlePreviewPointerDown(event) {
+  if (preview && event.button === MIDDLE_BUTTON) {
+    startPreviewPan(event);
+    return;
+  }
+
   if (!preview || event.button !== 0) {
     return;
   }
@@ -121,22 +107,7 @@ function handlePreviewPointerDown(event) {
     return;
   }
 
-  const isPannable = preview.scrollWidth > preview.clientWidth + 1
-    || preview.scrollHeight > preview.clientHeight + 1;
-  preview.classList.toggle('pan-enabled', isPannable);
-
-  if (!isPannable) {
-    return;
-  }
-
-  isDragging = true;
-  dragStartX = event.clientX;
-  dragStartY = event.clientY;
-  dragStartScrollLeft = preview.scrollLeft;
-  dragStartScrollTop = preview.scrollTop;
-  preview.classList.add('dragging');
-  previewBody.setPointerCapture(event.pointerId);
-  event.preventDefault();
+  startPreviewPan(event);
 }
 
 /**
@@ -208,7 +179,7 @@ function handlePreviewPointerCancel(event) {
 }
 
 /**
- * Toggles the preview between fit mode and actual size on double click.
+ * Toggles the preview between fit mode and actual size on double click, around the pointer.
  *
  * @param {MouseEvent} event Double-click event.
  */
@@ -222,12 +193,18 @@ function handlePreviewDoubleClick(event) {
   }
 
   event.preventDefault();
-  toggleFitAndActualSize();
+  toggleFitAndActualSize({ x: event.clientX, y: event.clientY });
 }
 
-window.addEventListener('keydown', handlePreviewWheelModifierKeyDown, { passive: true });
+// Always active: a pinch or an unfocused page gives no key event announcing the zoom.
+preview?.addEventListener('wheel', handlePreviewWheelZoom, { passive: false });
 
-window.addEventListener('keyup', handlePreviewWheelModifierKeyUp, { passive: true });
+previewContainer?.addEventListener('mousedown', (event) => {
+  if (event.button === MIDDLE_BUTTON) {
+    // Prevents the browser auto-scroll.
+    event.preventDefault();
+  }
+});
 
 previewBody?.addEventListener('pointerdown', handlePreviewPointerFocus);
 
@@ -242,6 +219,11 @@ previewBody?.addEventListener('pointercancel', handlePreviewPointerCancel);
 previewBody?.addEventListener('dblclick', handlePreviewDoubleClick);
 
 cropSelectionBox?.addEventListener('pointerdown', (event) => {
+  if (event.button === MIDDLE_BUTTON) {
+    startPreviewPan(event);
+    return;
+  }
+
   if (event.button !== 0 || !cropMode) {
     return;
   }

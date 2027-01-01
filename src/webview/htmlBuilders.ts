@@ -280,7 +280,11 @@ export function buildCustomEditorWebview(
           <button id="zoom-select" type="button" title="Zoom to selection" aria-label="Zoom to selection">
             <span class="icon" aria-hidden="true">▭</span>
           </button>
-          <span id="zoom-label" class="zoom-label">Fit</span>
+          <select id="zoom-level" class="zoom-level" title="Zoom level" aria-label="Zoom level">
+            <option id="zoom-label" value="" hidden selected>Fit</option>
+            <option value="fit">Fit</option>
+            ${[0.25, 0.5, 1, 2, 4, 8, 16].map((level) => `<option value="${String(level)}">${String(level * 100)}%</option>`).join('')}
+          </select>
         </div>
         <div class="toolbar-group toolbar-group-transform" role="group" aria-label="Transform controls">
           <button id="rotate-left" type="button" title="Rotate left 90°" aria-label="Rotate left 90 degrees">
