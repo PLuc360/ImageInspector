@@ -569,7 +569,7 @@ npx @vscode/vsce login pierre-luc-guegan
 
 ```powershell
 # PowerShell
-$version = "1.23.0"
+$version = "1.24.0"
 npm run package -- all
 npx @vscode/vsce publish --skip-duplicate --packagePath (Get-Item "image-inspector-*-$version.vsix").Name
 ```
