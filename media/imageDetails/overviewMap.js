@@ -78,7 +78,8 @@ function getOverviewMapContentRect() {
  * visible portion of the preview.
  */
 function updateOverviewMapViewport() {
-  if (!overviewMapImage || !overviewMapViewport || !image || !preview) {
+  // While the images are exchanged, the main one is in the other half.
+  if (!overviewMapImage || !overviewMapViewport || !image || !preview || isOtherImageShown) {
     return;
   }
 

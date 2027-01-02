@@ -518,32 +518,275 @@ test('the color picker loupe always magnifies real pixels', options, async () =>
   });
 });
 
-test('side-by-side comparison finds each difference', options, async () => {
+test('the comparison reports what it found, whatever the size and compression', options, async () => {
   const labels = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, runWorkers }) => {
-    const preview = document.getElementById('preview-image');
-    const canvas = document.createElement('canvas');
-    canvas.width = preview.naturalWidth;
-    canvas.height = preview.naturalHeight;
-    const context = canvas.getContext('2d');
-    context.drawImage(preview, 0, 0);
-    const read = () => document.getElementById('compare-diff-index').textContent;
-    const states = [];
-    post({ type: 'set-compare-image', source: canvas.toDataURL(), label: 'same', mode: 'side-by-side' });
-    await sleep(500);
-    await runWorkers();
-    states.push(read());
-    context.fillStyle = 'red';
-    context.fillRect(5, 5, 12, 12);
-    context.fillRect(90, 90, 20, 20);
-    post({ type: 'set-compare-image', source: canvas.toDataURL(), label: 'changed', mode: 'side-by-side' });
-    await sleep(500);
-    await runWorkers();
-    states.push(read());
-    document.getElementById('compare-diff-next').click();
-    states.push(read());
+    const shown = document.getElementById('preview-image');
+    const draw = (paint, width = 600, height = 400) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 600;
+      canvas.height = 400;
+      const context = canvas.getContext('2d');
+      // Stripes, circles and text are where JPEG compression makes the largest errors.
+      context.fillStyle = '#d8d2c4';
+      context.fillRect(0, 0, 600, 400);
+      for (let index = 0; index < 40; index += 1) {
+        context.fillStyle = `hsl(${index * 47}, 60%, 45%)`;
+        context.beginPath();
+        context.arc((index * 83) % 600, (index * 59) % 400, 12 + (index % 5) * 6, 0, Math.PI * 2);
+        context.fill();
+        context.fillRect((index * 15) % 600, 0, 3, 400);
+      }
+      paint?.(context);
+      const resized = document.createElement('canvas');
+      resized.width = width;
+      resized.height = height;
+      const resizedContext = resized.getContext('2d');
+      resizedContext.imageSmoothingQuality = 'high';
+      resizedContext.drawImage(canvas, 0, 0, width, height);
+      return resized;
+    };
+    const change = (context) => {
+      context.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      context.fillRect(100, 100, 30, 20);
+      context.fillRect(400, 300, 12, 12);
+    };
+    const read = async (source) => {
+      post({ type: 'set-compare-image', source, label: 'other', mode: 'side-by-side' });
+      await sleep(500);
+      const pending = compareDiffIndexLabel.textContent;
+      await runWorkers();
+      return [pending, compareDiffIndexLabel.textContent];
+    };
+    shown.src = draw().toDataURL();
+    await sleep(300);
+    return {
+      identical: (await read(draw().toDataURL())).at(-1),
+      onePixel: (await read(draw((context) => context.clearRect(300, 200, 1, 1)).toDataURL())).at(-1),
+      changed: (await read(draw(change).toDataURL())).at(-1),
+      compressed: (await read(draw().toDataURL('image/jpeg', 0.75))).at(-1),
+      halfSize: (await read(draw(null, 300, 200).toDataURL('image/jpeg', 0.85))).at(-1),
+      changedHalfSize: (await read(draw(change, 300, 200).toDataURL('image/jpeg', 0.85))).at(-1),
+      // Rounded dimensions have slightly different proportions.
+      rounded: (await read(draw(null, 101, 67).toDataURL())).at(-1),
+      proportions: (await read(draw(null, 400, 400).toDataURL())).at(-1),
+      unreadable: (await read('data:image/png;base64,AAAA')).at(-1)
+    };
+  });
+  assert.deepEqual(labels, {
+    identical: 'Identical',
+    onePixel: '1/1',
+    changed: '1/2',
+    compressed: 'No visible difference',
+    halfSize: 'No visible difference',
+    changedHalfSize: '1/2',
+    rounded: 'No visible difference',
+    proportions: 'Different proportions',
+    unreadable: 'Analysis failed'
+  });
+});
+
+test('the split shows the main image first and keeps both images aligned', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post }) => {
+    const images = [image, compareImage];
+    const isAligned = () => {
+      const [first, second] = images.map((element) => element.getBoundingClientRect());
+      return ['left', 'top', 'width', 'height'].every((side) => Math.abs(first[side] - second[side]) < 0.1);
+    };
+    const clips = () => images.map((element) => element.style.clipPath);
+    post({ type: 'set-compare-image', source: image.src, label: 'same', mode: 'split' });
+    await sleep(300);
+    compareSplitPercent = 30;
+    setZoom(1.01);
+    const states = { aligned: [isAligned()], vertical: clips() };
+    // The panel gets narrower, for example when the side bar opens.
+    previewContainer.style.width = '341px';
+    window.dispatchEvent(new Event('resize'));
+    states.aligned.push(isAligned());
+    compareOrientationButton.click();
+    states.horizontal = clips();
+    setOtherImageShown(true);
+    states.exchanged = clips();
+    setOtherImageShown(false);
+    clearComparisonImage();
+    states.cleared = [image.style.clipPath, compareImage.classList.contains('is-hidden')];
     return states;
   });
-  assert.deepEqual(labels, ['0/0', '1/2', '2/2']);
+  assert.deepEqual(result, {
+    aligned: [true, true],
+    vertical: ['inset(0px 70% 0px 0px)', 'inset(0px 0px 0px 30%)'],
+    horizontal: ['inset(0px 0px 70%)', 'inset(30% 0px 0px)'],
+    exchanged: ['inset(30% 0px 0px)', 'inset(0px 0px 70%)'],
+    cleared: ['', true]
+  });
+});
+
+test('differences are browsed, framed and enlarged at any zoom', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, press, runWorkers }) => {
+    const draw = (paint) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 3000;
+      canvas.height = 2000;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#eee';
+      context.fillRect(0, 0, 3000, 2000);
+      paint?.(context);
+      return canvas.toDataURL();
+    };
+    image.src = draw();
+    await sleep(500);
+    const source = draw((context) => {
+      context.fillStyle = 'navy';
+      context.fillRect(200, 300, 60, 60);
+      context.fillRect(2500, 1700, 40, 40);
+    });
+    // Counts the frame pixels drawn in each half of the view.
+    const countFramePixels = () => {
+      const { width, height } = compareDiffOverlay;
+      const { data } = compareDiffOverlay.getContext('2d').getImageData(0, 0, width, height);
+      const counts = [0, 0];
+      for (let index = 0; index < data.length; index += 4) {
+        counts[(index / 4) % width < width / 2 ? 0 : 1] += data[index + 3] > 0 ? 1 : 0;
+      }
+      return counts.map((count) => count > 50);
+    };
+    const centerOf = (x, y) => {
+      const rect = image.getBoundingClientRect();
+      const pane = getMainPaneRect();
+      const shownZoom = getDisplayedZoom();
+      return Math.hypot(rect.left + x * shownZoom - (pane.left + pane.right) / 2, rect.top + y * shownZoom - (pane.top + pane.bottom) / 2) < 3;
+    };
+    post({ type: 'set-compare-image', source, label: 'changed', mode: 'side-by-side' });
+    await sleep(800);
+    await runWorkers();
+    const states = { found: compareDiffIndexLabel.textContent, fit: [fitMode, countFramePixels()] };
+    compareDiffZoomButton.click();
+    states.firstZoom = [fitMode, centerOf(230, 330), getDisplayedZoom() > 1];
+    press(document.body, 'n');
+    states.next = [compareDiffIndexLabel.textContent, centerOf(2520, 1720), countFramePixels()];
+    setZoom(16);
+    zoomToActiveDifference();
+    compareDiffTargetButton.click();
+    compareDiffTargetButton.click();
+    states.both = [compareDiffOverlayTarget, countFramePixels(), compareDiffOverlay.width <= preview.clientWidth];
+    press(document.body, 'n');
+    press(document.body, 'p');
+    states.previous = compareDiffIndexLabel.textContent;
+
+    setCompareViewMode('difference');
+    await sleep(300);
+    await runWorkers();
+    states.difference = [
+      compareDiffIndexLabel.textContent,
+      getComputedStyle(compareImage).mixBlendMode,
+      getComputedStyle(compareAmplifier).backdropFilter !== 'none',
+      getComputedStyle(compareDiffTargetButton).display
+    ];
+    return states;
+  });
+  assert.deepEqual(result, {
+    found: '1/2',
+    fit: [true, [true, false]],
+    firstZoom: [false, true, true],
+    next: ['2/2', true, [true, false]],
+    both: ['both', [true, true], true],
+    previous: '1/2',
+    difference: ['1/2', 'difference', true, 'none']
+  });
+});
+
+test('the color picker reads the image under the pointer while comparing', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post }) => {
+    const plain = (color, width, height) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      context.fillStyle = color;
+      context.fillRect(0, 0, width, height);
+      return canvas.toDataURL();
+    };
+    image.src = plain('#ff8000', 200, 100);
+    await sleep(200);
+    const pick = (element, x, y) => {
+      const rect = element.getBoundingClientRect();
+      previewBody.dispatchEvent(new PointerEvent('pointermove', {
+        clientX: rect.left + rect.width * x, clientY: rect.top + rect.height * y, bubbles: true
+      }));
+      return [pipetteHoverColor.textContent, pipetteHoverPosition.textContent];
+    };
+    const states = {};
+    setPipetteMode(true);
+    for (const mode of ['split', 'side-by-side', 'difference']) {
+      post({ type: 'set-compare-image', source: plain('#0000ff', 100, 50), label: 'small', mode });
+      await sleep(300);
+      states[mode] = [pick(image, 0.255, 0.505), pick(compareImage, 0.755, 0.505)];
+    }
+    post({ type: 'set-compare-image', source: plain('#0000ff', 100, 100), label: 'square', mode: 'side-by-side' });
+    await sleep(300);
+    states.centered = [pick(compareImage, 0.1, 0.5), pick(compareImage, 0.255, 0.505)];
+    return states;
+  });
+  assert.deepEqual(result, {
+    split: [['#ff8000', '51, 50'], ['#0000ff', '75, 25']],
+    'side-by-side': [['#ff8000', '51, 50'], ['#0000ff', '75, 25']],
+    difference: [['#ff80ff', '51, 50'], ['#ff80ff', '151, 50']],
+    centered: [['—', '—'], ['#0000ff', '1, 50']]
+  });
+});
+
+test('compared images are named, and exchanged while X is held', options, async () => {
+  const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, press }) => {
+    const names = () => [compareCaptionFirst, compareCaptionSecond]
+      .filter((caption) => !caption.classList.contains('is-hidden'))
+      .map((caption) => caption.textContent.replace(/[\d.]+ KB/, 'size'));
+    const order = () => image.getBoundingClientRect().left < compareImage.getBoundingClientRect().left;
+    const states = { none: names() };
+    const source = document.createElement('canvas');
+    source.width = source.height = 128;
+    post({ type: 'set-compare-image', source: source.toDataURL(), label: 'other.webp', sizeText: '9 B', mode: 'side-by-side' });
+    await sleep(300);
+    states.names = names();
+    const [caption, controls] = [compareCaptionFirst, compareControls].map((element) => element.getBoundingClientRect());
+    states.isBelowControls = caption.top >= controls.bottom;
+    states.order = [order()];
+    press(document.body, 'x');
+    states.order.push(order());
+    states.exchanged = names();
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'x' }));
+    states.order.push(order());
+    press(document.body, 'x');
+    window.dispatchEvent(new Event('blur'));
+    states.order.push(order());
+
+    sentMessages.length = 0;
+    document.getElementById('compare-difference').click();
+    press(document.body, 'x');
+    states.explained = [names(), compareImage.classList.contains('is-hidden'), previewBody.classList.contains('difference-mode')];
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'X' }));
+    states.restored = previewBody.classList.contains('difference-mode');
+    compareSwapButton.click();
+    document.getElementById('compare-difference').click();
+    document.getElementById('compare-side-by-side').click();
+    states.sent = sentMessages;
+    states.closed = names();
+    return states;
+  });
+  assert.deepEqual(result, {
+    none: [],
+    names: ['image.png256 × 256 · size', 'other.webp128 × 128 · 9 B'],
+    isBelowControls: true,
+    order: [true, false, true, true],
+    exchanged: ['other.webp128 × 128 · 9 B', 'image.png256 × 256 · size'],
+    explained: [['image.png256 × 256 · size'], true, false],
+    restored: true,
+    sent: [
+      { type: 'set-compare-view', mode: 'difference', orientation: 'vertical' },
+      { type: 'swap-compare-images' },
+      { type: 'clear-compare-image' },
+      { type: 'pick-compare-image', mode: 'side-by-side' }
+    ],
+    closed: []
+  });
 });
 
 test('zooming keeps the anchor in place and uses proportional steps', options, async () => {
@@ -716,10 +959,10 @@ test('side-by-side images show the same region when zoomed', options, async () =
     setCompareViewMode('split');
     setFitMode();
     await settle();
-    states.push(images[0].style.clipPath, Math.abs(images[0].getBoundingClientRect().left - images[1].getBoundingClientRect().left) < 1);
+    states.push(Math.abs(images[0].getBoundingClientRect().left - images[1].getBoundingClientRect().left) < 1);
     return states;
   });
-  assert.deepEqual(result, [true, true, true, true, true, true, 256, true, true, '', true]);
+  assert.deepEqual(result, [true, true, true, true, true, true, 256, true, true, true]);
 });
 
 test('Delete and the context menu act on the displayed image', options, async () => {

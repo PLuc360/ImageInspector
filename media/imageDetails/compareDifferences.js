@@ -4,39 +4,36 @@
 
 const DIFF_ANALYSIS_MAX_DIMENSION_MIN = 2048;
 const DIFF_ANALYSIS_MAX_DIMENSION_MAX = 8192;
+const DIFF_THRESHOLD_MIN = 0.08;
+const DIFF_THRESHOLD_MAX = 20;
+/** Zoom on a difference: part of the view it covers at most, and largest magnification. */
+const DIFF_ZOOM_VIEW_RATIO = 1 / 3;
+const DIFF_ZOOM_MAX = 8;
+/** Text shown instead of the position when there is no difference to browse, and its tooltip. */
+const DIFF_STATUS_TEXTS = {
+  pending: ['Analyzing…', ''],
+  identical: ['Identical', 'Every pixel is the same'],
+  none: ['No visible difference', 'Increase the sensitivity to detect smaller changes'],
+  'different-proportions': ['Different proportions', 'Only images with the same proportions can be compared automatically'],
+  failed: ['Analysis failed', 'The images could not be read']
+};
 
 /**
- * Returns the 2D canvas context for the primary diff overlay, creating it if necessary.
+ * Indicates whether the current mode shows the differences found by the analysis.
  *
- * @returns {CanvasRenderingContext2D | null} The primary diff overlay context, or null.
+ * @returns {boolean} True in side-by-side and difference modes.
  */
-function ensureCompareDiffOverlayContext() {
-  if (!compareDiffOverlay) {
-    return null;
-  }
-
-  if (!compareDiffOverlayCtx) {
-    compareDiffOverlayCtx = compareDiffOverlay.getContext('2d');
-  }
-
-  return compareDiffOverlayCtx;
+function isDifferenceAnalysisActive() {
+  return isSideBySideCompareActive() || isCompareModeActive('difference');
 }
 
 /**
- * Returns the 2D canvas context for the secondary diff overlay, creating it if necessary.
+ * Returns the smallest color difference to report for the chosen sensitivity.
  *
- * @returns {CanvasRenderingContext2D | null} The secondary diff overlay context, or null.
+ * @returns {number} Difference, out of 255.
  */
-function ensureCompareDiffOverlaySecondaryContext() {
-  if (!compareDiffOverlaySecondary) {
-    return null;
-  }
-
-  if (!compareDiffOverlaySecondaryCtx) {
-    compareDiffOverlaySecondaryCtx = compareDiffOverlaySecondary.getContext('2d');
-  }
-
-  return compareDiffOverlaySecondaryCtx;
+function getDifferenceThreshold() {
+  return DIFF_THRESHOLD_MIN + (1 - compareDiffSensitivity / 100) ** 2 * (DIFF_THRESHOLD_MAX - DIFF_THRESHOLD_MIN);
 }
 
 /**
@@ -70,33 +67,26 @@ function getCompareDiffTargetPresentation(target) {
 }
 
 /**
- * Updates the diff navigation buttons (prev, next, all, auto-center, target) to reflect the
- * current diff regions and active index.
+ * Updates the position label and the buttons used to browse the differences.
  */
 function updateCompareDiffNavigationUi() {
   const regionCount = compareDiffRegions.length;
   const hasRegions = regionCount > 0;
-  const sideBySideActive = isSideBySideCompareActive();
-  const isShowingAllDifferences = compareDiffShowAllEnabled && hasRegions;
+  const isShowingAll = compareDiffShowAllEnabled && hasRegions;
 
   if (compareDiffIndexLabel) {
-    if (!hasRegions) {
-      compareDiffIndexLabel.textContent = '0/0';
-    } else if (isShowingAllDifferences) {
-      compareDiffIndexLabel.textContent = `All (${String(regionCount)})`;
-    } else {
-      compareDiffIndexLabel.textContent = compareDiffCurrentIndex >= 0
-        ? `${String(compareDiffCurrentIndex + 1)}/${String(regionCount)}`
-        : '0/0';
-    }
+    const [statusText, statusTitle] = DIFF_STATUS_TEXTS[compareDiffStatus];
+    const position = isShowingAll ? `All (${String(regionCount)})` : `${String(compareDiffCurrentIndex + 1)}/${String(regionCount)}`;
+    compareDiffIndexLabel.textContent = hasRegions ? position : statusText;
+    compareDiffIndexLabel.title = hasRegions ? '' : statusTitle;
   }
 
   if (compareDiffPrevButton) {
-    compareDiffPrevButton.disabled = !sideBySideActive || !hasRegions || isShowingAllDifferences || compareDiffCurrentIndex <= 0;
+    compareDiffPrevButton.disabled = !hasRegions || isShowingAll || compareDiffCurrentIndex <= 0;
   }
 
   if (compareDiffNextButton) {
-    compareDiffNextButton.disabled = !sideBySideActive || !hasRegions || isShowingAllDifferences || compareDiffCurrentIndex >= regionCount - 1;
+    compareDiffNextButton.disabled = !hasRegions || isShowingAll || compareDiffCurrentIndex >= regionCount - 1;
   }
 
   if (compareDiffTargetButton) {
@@ -104,7 +94,6 @@ function updateCompareDiffNavigationUi() {
     compareDiffTargetButton.dataset.target = targetPresentation.label;
     compareDiffTargetButton.setAttribute('title', targetPresentation.title);
     compareDiffTargetButton.setAttribute('aria-label', targetPresentation.title);
-    compareDiffTargetButton.disabled = !sideBySideActive;
 
     const iconElement = compareDiffTargetButton.querySelector('.icon');
     if (iconElement) {
@@ -113,523 +102,401 @@ function updateCompareDiffNavigationUi() {
   }
 
   if (compareDiffAllButton) {
-    compareDiffAllButton.disabled = !sideBySideActive || !hasRegions;
-    compareDiffAllButton?.classList.toggle('is-active', isShowingAllDifferences);
-    compareDiffAllButton.setAttribute('aria-pressed', isShowingAllDifferences ? 'true' : 'false');
-    compareDiffAllButton.setAttribute('title', isShowingAllDifferences ? 'Show selected difference only' : 'Show all differences');
-    compareDiffAllButton.setAttribute('aria-label', isShowingAllDifferences ? 'Show selected difference only' : 'Show all differences');
+    const title = isShowingAll ? 'Show selected difference only' : 'Show all differences';
+    compareDiffAllButton.disabled = !hasRegions;
+    compareDiffAllButton.classList.toggle('is-active', isShowingAll);
+    compareDiffAllButton.setAttribute('aria-pressed', isShowingAll ? 'true' : 'false');
+    compareDiffAllButton.setAttribute('title', title);
+    compareDiffAllButton.setAttribute('aria-label', title);
   }
 
-  if (compareDiffAutoCenterButton) {
-    compareDiffAutoCenterButton.disabled = !sideBySideActive || !hasRegions;
-    compareDiffAutoCenterButton?.classList.toggle('is-active', compareDiffAutoCenterEnabled);
-    compareDiffAutoCenterButton.setAttribute('aria-pressed', compareDiffAutoCenterEnabled ? 'true' : 'false');
+  if (compareDiffZoomButton) {
+    compareDiffZoomButton.disabled = !hasRegions;
+    compareDiffZoomButton.classList.toggle('is-active', compareDiffZoomEnabled);
+    compareDiffZoomButton.setAttribute('aria-pressed', compareDiffZoomEnabled ? 'true' : 'false');
   }
 }
 
 /**
- * Scrolls the preview so that the currently active diff region is centered in the viewport.
+ * Centers the selected difference, large enough to be examined but with its surroundings.
  */
-function centerPreviewOnActiveDifference() {
-  if (!preview || compareDiffCurrentIndex < 0 || compareDiffCurrentIndex >= compareDiffRegions.length) {
+function zoomToActiveDifference() {
+  const region = compareDiffRegions[compareDiffCurrentIndex];
+  if (!region || !image || !preview) {
     return;
   }
 
-  const activeRegion = compareDiffRegions[compareDiffCurrentIndex];
-  if (!image) {
-    return;
-  }
-
-  // Both images show the same region, so centering the main one is enough.
-  const targetRect = image.getBoundingClientRect();
   const pane = getMainPaneRect();
-  if (targetRect.width <= 0 || targetRect.height <= 0 || pane.height <= 0) {
+  const regionWidth = (region.maxXRatio - region.minXRatio) * image.naturalWidth;
+  const regionHeight = (region.maxYRatio - region.minYRatio) * image.naturalHeight;
+  const nextZoom = Math.min(
+    (pane.width * DIFF_ZOOM_VIEW_RATIO) / regionWidth,
+    (pane.height * DIFF_ZOOM_VIEW_RATIO) / regionHeight,
+    DIFF_ZOOM_MAX * getActualSizeZoom()
+  );
+  if (nextZoom <= getFitZoom()) {
+    setFitMode();
     return;
   }
 
-  const targetCenterX = targetRect.left + ((activeRegion.minXRatio + activeRegion.maxXRatio) / 2) * targetRect.width;
-  const targetCenterY = targetRect.top + ((activeRegion.minYRatio + activeRegion.maxYRatio) / 2) * targetRect.height;
-  const viewportCenterX = pane.left + pane.width / 2;
-  const viewportCenterY = pane.top + pane.height / 2;
-
-  preview.scrollLeft += targetCenterX - viewportCenterX;
-  preview.scrollTop += targetCenterY - viewportCenterY;
+  setZoom(nextZoom);
+  // The scrollbars may have appeared.
+  const nextPane = getMainPaneRect();
+  scrollToImagePoint(
+    {
+      x: ((region.minXRatio + region.maxXRatio) / 2) * image.naturalWidth,
+      y: ((region.minYRatio + region.maxYRatio) / 2) * image.naturalHeight
+    },
+    { x: nextPane.left + nextPane.width / 2, y: nextPane.top + nextPane.height / 2 }
+  );
 }
 
 /**
- * Scrolls the preview to the active diff region when auto-center is enabled.
+ * Selects the next or previous difference.
+ *
+ * @param {1 | -1} step Direction.
  */
-function centerPreviewOnActiveDifferenceIfEnabled() {
-  if (!compareDiffAutoCenterEnabled || !isSideBySideCompareActive()) {
+function selectNextDifference(step) {
+  const nextIndex = compareDiffCurrentIndex + step;
+  if (!isDifferenceAnalysisActive() || compareDiffShowAllEnabled || nextIndex < 0 || nextIndex >= compareDiffRegions.length) {
     return;
   }
 
-  requestAnimationFrame(() => {
-    centerPreviewOnActiveDifference();
-    renderCompareDifferenceOverlay();
+  compareDiffCurrentIndex = nextIndex;
+  if (compareDiffZoomEnabled) {
+    zoomToActiveDifference();
+  }
+  renderCompareDifferenceOverlay();
+}
+
+/**
+ * Draws the frame and the number of one difference.
+ *
+ * @param {CanvasRenderingContext2D} context Overlay context, in CSS pixels relative to the preview.
+ * @param {{ left: number; top: number; right: number; bottom: number }} area Visible area, relative to the preview.
+ * @param {{ left: number; top: number; width: number; height: number }} frame Position of the difference, relative to the preview.
+ * @param {number} regionIndex Zero-based index used for the 'D#' label.
+ */
+function drawCompareDifferenceFrame(context, area, frame, regionIndex) {
+  const isActive = regionIndex === compareDiffCurrentIndex;
+  const left = Math.round(frame.left);
+  const top = Math.round(frame.top);
+  context.strokeStyle = isActive ? 'rgba(255, 74, 87, 0.98)' : 'rgba(255, 130, 142, 0.9)';
+  context.lineWidth = isActive ? 2 : 1.5;
+  context.strokeRect(left, top, Math.max(2, Math.round(frame.width)), Math.max(2, Math.round(frame.height)));
+
+  const label = `D${String(regionIndex + 1)}`;
+  const labelWidth = context.measureText(label).width + 8;
+  const labelHeight = 16;
+  const labelTop = Math.max(area.top, top - labelHeight);
+  context.fillStyle = isActive ? 'rgba(255, 74, 87, 0.95)' : 'rgba(255, 130, 142, 0.9)';
+  context.fillRect(left, labelTop, labelWidth, labelHeight);
+  context.fillStyle = '#ffffff';
+  context.fillText(label, left + 4, labelTop + 2);
+}
+
+/**
+ * Draws the frames of the selected difference, or of all of them, on the visible part of the images.
+ *
+ * The overlay only covers the preview: a canvas as large as a zoomed image would exceed the browser limits.
+ */
+function renderCompareDifferenceOverlay() {
+  updateCompareDiffNavigationUi();
+  const context = compareDiffOverlay?.getContext('2d');
+  if (!context || !preview || !image) {
+    return;
+  }
+
+  const isVisible = isDifferenceAnalysisActive() && compareDiffRegions.length > 0;
+  compareDiffOverlay.classList.toggle('is-hidden', !isVisible);
+  if (!isVisible) {
+    return;
+  }
+
+  const ratio = window.devicePixelRatio;
+  const width = Math.round(preview.clientWidth * ratio);
+  const height = Math.round(preview.clientHeight * ratio);
+  if (compareDiffOverlay.width !== width || compareDiffOverlay.height !== height) {
+    compareDiffOverlay.width = width;
+    compareDiffOverlay.height = height;
+    compareDiffOverlay.style.width = `${String(preview.clientWidth)}px`;
+    compareDiffOverlay.style.height = `${String(preview.clientHeight)}px`;
+  }
+
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, preview.clientWidth, preview.clientHeight);
+  context.lineJoin = 'round';
+  context.font = `600 11px ${getComputedStyle(document.body).fontFamily}`;
+  context.textBaseline = 'top';
+
+  const origin = preview.getBoundingClientRect();
+  const regionIndexes = compareDiffShowAllEnabled ? [...compareDiffRegions.keys()] : [compareDiffCurrentIndex];
+  const ignoredAreaIndex = { left: 1, right: 0 }[compareDiffOverlayTarget];
+  getImageAreas().forEach((screenArea, areaIndex) => {
+    if (isSideBySideCompareActive() && areaIndex === ignoredAreaIndex) {
+      return;
+    }
+
+    const imageRect = screenArea.image.getBoundingClientRect();
+    const area = {
+      left: screenArea.left - origin.left,
+      top: screenArea.top - origin.top,
+      right: screenArea.right - origin.left,
+      bottom: screenArea.bottom - origin.top
+    };
+    context.save();
+    context.beginPath();
+    context.rect(area.left, area.top, area.right - area.left, area.bottom - area.top);
+    context.clip();
+    for (const regionIndex of regionIndexes) {
+      const region = compareDiffRegions[regionIndex];
+      const frame = {
+        left: imageRect.left - origin.left + region.minXRatio * imageRect.width,
+        top: imageRect.top - origin.top + region.minYRatio * imageRect.height,
+        width: (region.maxXRatio - region.minXRatio) * imageRect.width,
+        height: (region.maxYRatio - region.minYRatio) * imageRect.height
+      };
+      const isOnScreen = frame.left <= area.right && frame.left + frame.width >= area.left
+        && frame.top <= area.bottom && frame.top + frame.height >= area.top;
+      if (isOnScreen) {
+        drawCompareDifferenceFrame(context, area, frame, regionIndex);
+      }
+    }
+    context.restore();
   });
 }
 
 /**
- * Draws a single diff region rectangle with a numbered label on a canvas overlay.
- *
- * @param {HTMLCanvasElement} overlayElement The target overlay canvas.
- * @param {CanvasRenderingContext2D} overlayContext The 2D context of the overlay.
- * @param {HTMLImageElement} targetImage The image element the overlay is positioned over.
- * @param {{ minXRatio: number, minYRatio: number, maxXRatio: number, maxYRatio: number }} region
- *   Normalized region bounds (0–1).
- * @param {number} regionIndex Zero-based index used for the 'D#' label.
- * @param {{ clearCanvas?: boolean, isActiveRegion?: boolean }} [options] Drawing options.
+ * Forgets the differences found for the previous images.
  */
-function drawCompareDifferenceRegionOnOverlay(overlayElement, overlayContext, targetImage, region, regionIndex, options = {}) {
-  const targetRect = targetImage.getBoundingClientRect();
-  const previewRect = previewContainer?.getBoundingClientRect();
-  const renderedWidth = Math.round(targetRect.width);
-  const renderedHeight = Math.round(targetRect.height);
-  const clearCanvas = options.clearCanvas ?? true;
-  const isActiveRegion = options.isActiveRegion ?? false;
-
-  if (renderedWidth <= 0 || renderedHeight <= 0) {
-    overlayContext.clearRect(0, 0, overlayElement.width, overlayElement.height);
-    overlayElement?.classList.add('is-hidden');
-    return;
-  }
-
-  if (!previewRect) {
-    overlayContext.clearRect(0, 0, overlayElement.width, overlayElement.height);
-    overlayElement?.classList.add('is-hidden');
-    return;
-  }
-
-  overlayElement.style.left = `${String(Math.round(targetRect.left - previewRect.left))}px`;
-  overlayElement.style.top = `${String(Math.round(targetRect.top - previewRect.top))}px`;
-  overlayElement.style.clipPath = targetImage.style.clipPath;
-  overlayElement?.classList.remove('is-hidden');
-
-  const shouldResetCanvasDimensions = clearCanvas
-    || overlayElement.width !== renderedWidth
-    || overlayElement.height !== renderedHeight;
-
-  if (shouldResetCanvasDimensions) {
-    overlayElement.width = renderedWidth;
-    overlayElement.height = renderedHeight;
-    overlayElement.style.width = `${String(renderedWidth)}px`;
-    overlayElement.style.height = `${String(renderedHeight)}px`;
-  }
-
-  if (clearCanvas || shouldResetCanvasDimensions) {
-    overlayContext.clearRect(0, 0, renderedWidth, renderedHeight);
-  }
-
-  overlayContext.lineJoin = 'round';
-  overlayContext.font = '600 11px var(--vscode-font-family)';
-  overlayContext.textBaseline = 'top';
-
-  const x = Math.round(region.minXRatio * renderedWidth);
-  const y = Math.round(region.minYRatio * renderedHeight);
-  const width = Math.max(2, Math.round((region.maxXRatio - region.minXRatio) * renderedWidth));
-  const height = Math.max(2, Math.round((region.maxYRatio - region.minYRatio) * renderedHeight));
-
-  overlayContext.strokeStyle = isActiveRegion ? 'rgba(255, 74, 87, 0.98)' : 'rgba(255, 130, 142, 0.9)';
-  overlayContext.lineWidth = isActiveRegion ? 2 : 1.5;
-  overlayContext.strokeRect(x, y, width, height);
-
-  const label = `D${String(regionIndex + 1)}`;
-  const labelWidth = overlayContext.measureText(label).width + 8;
-  const labelHeight = 16;
-  const labelX = x;
-  const labelY = Math.max(0, y - labelHeight);
-
-  overlayContext.fillStyle = isActiveRegion ? 'rgba(255, 74, 87, 0.95)' : 'rgba(255, 130, 142, 0.9)';
-  overlayContext.fillRect(labelX, labelY, labelWidth, labelHeight);
-  overlayContext.fillStyle = '#ffffff';
-  overlayContext.fillText(label, labelX + 4, labelY + 2);
-}
-
-/**
- * Clears the diff overlay canvases. Optionally resets the stored regions and current index.
- *
- * @param {boolean} [clearRegions=false] When true, resets regions and index.
- */
-function clearCompareDifferenceOverlay(clearRegions = false) {
-  if (clearRegions) {
-    compareDiffRegions = [];
-    compareDiffCurrentIndex = -1;
-    compareDiffShowAllEnabled = false;
-  }
-
-  const primaryOverlayContext = ensureCompareDiffOverlayContext();
-  if (compareDiffOverlay && primaryOverlayContext) {
-    primaryOverlayContext.clearRect(0, 0, compareDiffOverlay.width, compareDiffOverlay.height);
-    compareDiffOverlay?.classList.add('is-hidden');
-  }
-
-  const secondaryOverlayContext = ensureCompareDiffOverlaySecondaryContext();
-  if (compareDiffOverlaySecondary && secondaryOverlayContext) {
-    secondaryOverlayContext.clearRect(0, 0, compareDiffOverlaySecondary.width, compareDiffOverlaySecondary.height);
-    compareDiffOverlaySecondary?.classList.add('is-hidden');
-  }
-
-  updateCompareDiffNavigationUi();
-}
-
-/**
- * Redraws the diff overlay canvases to reflect the current regions and active index.
- */
-function renderCompareDifferenceOverlay() {
-  if (!image || !compareImage || !isSideBySideCompareActive()) {
-    clearCompareDifferenceOverlay(false);
-    return;
-  }
-
-  const hasRegions = compareDiffRegions.length > 0;
-  const showAllRegions = compareDiffShowAllEnabled && hasRegions;
-  const activeRegion = compareDiffCurrentIndex >= 0
-    ? compareDiffRegions[compareDiffCurrentIndex]
-    : undefined;
-
-  if (!showAllRegions && !activeRegion) {
-    clearCompareDifferenceOverlay(false);
-    return;
-  }
-
-  const regionsToRender = showAllRegions ? compareDiffRegions : [activeRegion];
-
-  const primaryOverlayContext = ensureCompareDiffOverlayContext();
-  if (compareDiffOverlay && primaryOverlayContext) {
-    if (compareDiffOverlayTarget === 'left' || compareDiffOverlayTarget === 'both') {
-      for (let regionIndex = 0; regionIndex < regionsToRender.length; regionIndex += 1) {
-        const region = regionsToRender[regionIndex];
-        if (!region) {
-          continue;
-        }
-
-        const absoluteRegionIndex = showAllRegions ? regionIndex : compareDiffCurrentIndex;
-        drawCompareDifferenceRegionOnOverlay(
-          compareDiffOverlay,
-          primaryOverlayContext,
-          image,
-          region,
-          absoluteRegionIndex,
-          {
-            clearCanvas: regionIndex === 0,
-            isActiveRegion: absoluteRegionIndex === compareDiffCurrentIndex
-          }
-        );
-      }
-    } else {
-      primaryOverlayContext.clearRect(0, 0, compareDiffOverlay.width, compareDiffOverlay.height);
-      compareDiffOverlay?.classList.add('is-hidden');
-    }
-  }
-
-  const secondaryOverlayContext = ensureCompareDiffOverlaySecondaryContext();
-  if (compareDiffOverlaySecondary && secondaryOverlayContext) {
-    if (compareDiffOverlayTarget === 'right' || compareDiffOverlayTarget === 'both') {
-      for (let regionIndex = 0; regionIndex < regionsToRender.length; regionIndex += 1) {
-        const region = regionsToRender[regionIndex];
-        if (!region) {
-          continue;
-        }
-
-        const absoluteRegionIndex = showAllRegions ? regionIndex : compareDiffCurrentIndex;
-        drawCompareDifferenceRegionOnOverlay(
-          compareDiffOverlaySecondary,
-          secondaryOverlayContext,
-          compareImage,
-          region,
-          absoluteRegionIndex,
-          {
-            clearCanvas: regionIndex === 0,
-            isActiveRegion: absoluteRegionIndex === compareDiffCurrentIndex
-          }
-        );
-      }
-    } else {
-      secondaryOverlayContext.clearRect(0, 0, compareDiffOverlaySecondary.width, compareDiffOverlaySecondary.height);
-      compareDiffOverlaySecondary?.classList.add('is-hidden');
-    }
-  }
-
-  updateCompareDiffNavigationUi();
+function clearCompareDifferences() {
+  window.clearTimeout(compareDiffTimeoutId);
+  stopCompareDifferenceWorker();
+  compareDiffRegions = [];
+  compareDiffCurrentIndex = -1;
+  compareDiffShowAllEnabled = false;
+  renderCompareDifferenceOverlay();
 }
 
 /**
  * Compares the pixels of two images and groups the differences into regions.
  *
+ * Re-encoding or resizing a photo changes most of its pixels a little, in both directions. These
+ * changes cancel out once averaged over a few pixels, unlike real ones, so images that differ
+ * everywhere are compared this way. Images that are mostly unchanged are compared pixel by pixel.
+ *
  * This function runs in a worker built from its source code, so it must not use anything outside its body.
  *
- * @param {{ basePixels: Uint8ClampedArray, comparePixels: Uint8ClampedArray, analysisWidth: number, analysisHeight: number, scale: number, sensitivityRatio: number }} input
- *   RGBA pixels, their dimensions, their scale relative to the original image and the sensitivity in [0, 1].
- * @returns {object[]} Regions sorted by decreasing size, with bounds relative to the image dimensions.
+ * @param {{ basePixels: Uint8ClampedArray, comparePixels: Uint8ClampedArray, width: number, height: number, threshold: number, sensitivityRatio: number }} input
+ *   RGBA pixels of both images at the same size, smallest difference to report out of 255, and sensitivity in [0, 1].
+ * @returns {{ isIdentical: boolean, regions: object[] }} Whether all pixels are equal, and the regions sorted by decreasing
+ *   size, with bounds relative to the image dimensions.
  */
-function findDifferenceRegions({ basePixels, comparePixels, analysisWidth, analysisHeight, scale, sensitivityRatio }) {
-  const DIFF_PIXEL_THRESHOLD_MIN = 0.08;
-  const DIFF_PIXEL_THRESHOLD_MAX = 20;
-  const DIFF_REGION_MIN_PIXELS = 2;
-  const DIFF_REGION_MAX_ITEMS_MIN = 48;
-  const DIFF_REGION_MAX_ITEMS_MAX = 2000;
-  const DIFF_REGION_MERGE_GAP_PX_MIN = 0;
-  const DIFF_REGION_MERGE_GAP_PX_MAX = 6;
-  const pixelCount = analysisWidth * analysisHeight;
-  const diffMask = new Uint8Array(pixelCount);
-  const diffStrength = new Float32Array(pixelCount);
-
-  const sensitivityCurve = (1 - sensitivityRatio) ** 2;
-  const defaultPixelThreshold = DIFF_PIXEL_THRESHOLD_MIN
-    + sensitivityCurve * (DIFF_PIXEL_THRESHOLD_MAX - DIFF_PIXEL_THRESHOLD_MIN);
-
-  let changedPixels = 0;
-  let activePixelThreshold = defaultPixelThreshold;
+function findDifferenceRegions({ basePixels, comparePixels, width, height, threshold, sensitivityRatio }) {
+  const AVERAGE_RADIUS = 2;
+  // Edges and textures are where encoders and resizing make the largest errors.
+  const TEXTURE_TOLERANCE = 0.3 * (1 - sensitivityRatio ** 4);
+  const TILE_SIZE = 16;
+  const TEXTURED_TILE_MIN_GRADIENT = 2;
+  const UNCHANGED_TILES_MIN_RATIO = 0.2;
+  // Changes closer than this are shown as one.
+  const cellSize = Math.min(8, Math.max(1, Math.round(Math.max(width, height) / 128)));
 
   /**
-   * Rebuilds the binary diff mask for the current threshold and updates the changed-pixel count.
+   * Returns the color change between a pixel and its right and bottom neighbors.
    *
-   * @param {number} pixelThreshold Minimum weighted pixel delta required to mark a pixel as changed.
+   * @param {number} x Column.
+   * @param {number} y Row.
+   * @returns {number} Sum of both changes of the green channel, close to the luminance.
    */
-  const fillDiffMask = (pixelThreshold) => {
-    changedPixels = 0;
+  const getGradient = (x, y) => {
+    const offset = (y * width + x) * 4 + 1;
+    return (x + 1 < width ? Math.abs(basePixels[offset] - basePixels[offset + 4]) : 0)
+      + (y + 1 < height ? Math.abs(basePixels[offset] - basePixels[offset + width * 4]) : 0);
+  };
 
-    for (let index = 0; index < pixelCount; index += 1) {
-      const pixelOffset = index * 4;
-      const deltaRed = Math.abs(basePixels[pixelOffset] - comparePixels[pixelOffset]);
-      const deltaGreen = Math.abs(basePixels[pixelOffset + 1] - comparePixels[pixelOffset + 1]);
-      const deltaBlue = Math.abs(basePixels[pixelOffset + 2] - comparePixels[pixelOffset + 2]);
-      const deltaAlpha = Math.abs(basePixels[pixelOffset + 3] - comparePixels[pixelOffset + 3]);
-      const colorDelta = (deltaRed + deltaGreen + deltaBlue) / 3;
-      const weightedDelta = colorDelta * 0.85 + deltaAlpha * 0.15;
+  let isIdentical = true;
+  let texturedTiles = 0;
+  let unchangedTexturedTiles = 0;
+  for (let tileY = 0; tileY < height; tileY += TILE_SIZE) {
+    for (let tileX = 0; tileX < width; tileX += TILE_SIZE) {
+      const endX = Math.min(width, tileX + TILE_SIZE);
+      const endY = Math.min(height, tileY + TILE_SIZE);
+      let isUnchanged = true;
+      let gradientSum = 0;
+      for (let y = tileY; y < endY; y += 1) {
+        for (let x = tileX; x < endX; x += 1) {
+          const offset = (y * width + x) * 4;
+          isUnchanged &&= basePixels[offset] === comparePixels[offset]
+            && basePixels[offset + 1] === comparePixels[offset + 1]
+            && basePixels[offset + 2] === comparePixels[offset + 2]
+            && basePixels[offset + 3] === comparePixels[offset + 3];
+          gradientSum += getGradient(x, y);
+        }
+      }
+      isIdentical &&= isUnchanged;
+      if (gradientSum >= TEXTURED_TILE_MIN_GRADIENT * (endX - tileX) * (endY - tileY)) {
+        texturedTiles += 1;
+        unchangedTexturedTiles += isUnchanged ? 1 : 0;
+      }
+    }
+  }
+  if (isIdentical) {
+    return { isIdentical, regions: [] };
+  }
 
-      if (weightedDelta >= pixelThreshold) {
-        diffMask[index] = 1;
-        diffStrength[index] = weightedDelta;
-        changedPixels += 1;
-      } else {
-        diffMask[index] = 0;
-        diffStrength[index] = 0;
+  const isMostlyUnchanged = unchangedTexturedTiles >= texturedTiles * UNCHANGED_TILES_MIN_RATIO;
+  const radius = isMostlyUnchanged ? 0 : AVERAGE_RADIUS;
+  const textureTolerance = isMostlyUnchanged ? 0 : TEXTURE_TOLERANCE;
+
+  const columnCount = Math.ceil(width / cellSize);
+  const rowCount = Math.ceil(height / cellSize);
+  const cells = new Map();
+  // Signed red, green, blue and alpha differences, then gradient, of the rows around the current one.
+  const MEASURE_COUNT = 5;
+  const columnSums = new Float64Array(width * MEASURE_COUNT);
+
+  /**
+   * Adds or removes one row of pixels from the column sums.
+   *
+   * @param {number} y Row, ignored outside the image.
+   * @param {1 | -1} sign Whether the row is added or removed.
+   */
+  const updateColumnSums = (y, sign) => {
+    if (y < 0 || y >= height) {
+      return;
+    }
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      const sumOffset = x * MEASURE_COUNT;
+      for (let channel = 0; channel < 4; channel += 1) {
+        columnSums[sumOffset + channel] += sign * (basePixels[offset + channel] - comparePixels[offset + channel]);
+      }
+      if (textureTolerance > 0) {
+        columnSums[sumOffset + 4] += sign * getGradient(x, y);
       }
     }
   };
 
-  fillDiffMask(activePixelThreshold);
+  for (let y = 0; y < radius; y += 1) {
+    updateColumnSums(y, 1);
+  }
+  const sums = new Float64Array(MEASURE_COUNT);
+  for (let y = 0; y < height; y += 1) {
+    updateColumnSums(y + radius, 1);
+    updateColumnSums(y - radius - 1, -1);
+    const areaHeight = Math.min(height, y + radius + 1) - Math.max(0, y - radius);
+    sums.fill(0);
+    for (let x = -radius; x < width; x += 1) {
+      for (let measure = 0; measure < MEASURE_COUNT; measure += 1) {
+        sums[measure] += (x + radius < width ? columnSums[(x + radius) * MEASURE_COUNT + measure] : 0)
+          - (x - radius > 0 ? columnSums[(x - radius - 1) * MEASURE_COUNT + measure] : 0);
+      }
+      if (x < 0) {
+        continue;
+      }
 
-  if (changedPixels === 0) {
-    activePixelThreshold = Math.max(DIFF_PIXEL_THRESHOLD_MIN, defaultPixelThreshold * 0.7);
-    fillDiffMask(activePixelThreshold);
+      const area = areaHeight * (Math.min(width, x + radius + 1) - Math.max(0, x - radius));
+      const colorDelta = (Math.abs(sums[0]) + Math.abs(sums[1]) + Math.abs(sums[2])) / 3;
+      const delta = (colorDelta * 0.85 + Math.abs(sums[3]) * 0.15) / area;
+      if (delta < threshold + (textureTolerance * sums[4]) / (2 * area)) {
+        continue;
+      }
+
+      const cellIndex = Math.floor(y / cellSize) * columnCount + Math.floor(x / cellSize);
+      const cell = cells.get(cellIndex);
+      if (cell) {
+        cell.pixelCount += 1;
+        cell.minX = Math.min(cell.minX, x);
+        cell.maxX = Math.max(cell.maxX, x);
+        cell.maxY = y;
+      } else {
+        cells.set(cellIndex, { pixelCount: 1, minX: x, minY: y, maxX: x, maxY: y });
+      }
+    }
   }
 
-  if (changedPixels === 0) {
-    return [];
-  }
-
-  const sensitivityAdjustedMinPixels = Math.max(
-    1,
-    Math.ceil(DIFF_REGION_MIN_PIXELS * (1 - 0.75 * sensitivityRatio))
-  );
-  const minimumRegionPixels = Math.max(1, Math.round(sensitivityAdjustedMinPixels * scale * scale));
-
-  const visited = new Uint8Array(pixelCount);
-  const queue = new Int32Array(pixelCount);
   const regions = [];
-
-  for (let rootIndex = 0; rootIndex < pixelCount; rootIndex += 1) {
-    if (diffMask[rootIndex] === 0 || visited[rootIndex] === 1) {
-      continue;
-    }
-
-    let queueStart = 0;
-    let queueEnd = 0;
-    queue[queueEnd] = rootIndex;
-    queueEnd += 1;
-    visited[rootIndex] = 1;
-
-    let regionPixels = 0;
-    let minX = analysisWidth;
-    let minY = analysisHeight;
-    let maxX = 0;
-    let maxY = 0;
-    let sumX = 0;
-    let sumY = 0;
-    let regionStrength = 0;
-
-    while (queueStart < queueEnd) {
-      const currentIndex = queue[queueStart];
-      queueStart += 1;
-      const x = currentIndex % analysisWidth;
-
-      regionPixels += 1;
-      sumX += x;
-      sumY += Math.floor(currentIndex / analysisWidth);
-      regionStrength += diffStrength[currentIndex];
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, Math.floor(currentIndex / analysisWidth));
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, Math.floor(currentIndex / analysisWidth));
-
-      const leftNeighbor = currentIndex - 1;
-      const rightNeighbor = currentIndex + 1;
-      const topNeighbor = currentIndex - analysisWidth;
-      const bottomNeighbor = currentIndex + analysisWidth;
-
-      if (x > 0 && diffMask[leftNeighbor] === 1 && visited[leftNeighbor] === 0) {
-        visited[leftNeighbor] = 1;
-        queue[queueEnd] = leftNeighbor;
-        queueEnd += 1;
-      }
-
-      if (x < analysisWidth - 1 && diffMask[rightNeighbor] === 1 && visited[rightNeighbor] === 0) {
-        visited[rightNeighbor] = 1;
-        queue[queueEnd] = rightNeighbor;
-        queueEnd += 1;
-      }
-
-      if (topNeighbor >= 0 && diffMask[topNeighbor] === 1 && visited[topNeighbor] === 0) {
-        visited[topNeighbor] = 1;
-        queue[queueEnd] = topNeighbor;
-        queueEnd += 1;
-      }
-
-      if (bottomNeighbor < pixelCount && diffMask[bottomNeighbor] === 1 && visited[bottomNeighbor] === 0) {
-        visited[bottomNeighbor] = 1;
-        queue[queueEnd] = bottomNeighbor;
-        queueEnd += 1;
-      }
-    }
-
-    if (regionPixels < minimumRegionPixels) {
-      continue;
-    }
-
-    regions.push({
-      pixelCount: regionPixels,
-      meanStrength: regionStrength / regionPixels,
-      minXRatio: minX / analysisWidth,
-      minYRatio: minY / analysisHeight,
-      maxXRatio: (maxX + 1) / analysisWidth,
-      maxYRatio: (maxY + 1) / analysisHeight
-    });
-  }
-
-  const sortedRegions = regions
-    .sort((leftRegion, rightRegion) => rightRegion.pixelCount - leftRegion.pixelCount);
-
-  const containmentTolerance = 1 / Math.max(analysisWidth, analysisHeight);
-  const filteredRegions = [];
-
-  for (const candidateRegion of sortedRegions) {
-    const isContainedInExistingRegion = filteredRegions.some((keptRegion) => {
-      return (
-        candidateRegion.minXRatio >= keptRegion.minXRatio - containmentTolerance
-        && candidateRegion.minYRatio >= keptRegion.minYRatio - containmentTolerance
-        && candidateRegion.maxXRatio <= keptRegion.maxXRatio + containmentTolerance
-        && candidateRegion.maxYRatio <= keptRegion.maxYRatio + containmentTolerance
-      );
-    });
-
-    if (isContainedInExistingRegion) {
-      continue;
-    }
-
-    filteredRegions.push(candidateRegion);
-  }
-
-  const mergeGapPixels = DIFF_REGION_MERGE_GAP_PX_MAX
-    - sensitivityRatio * (DIFF_REGION_MERGE_GAP_PX_MAX - DIFF_REGION_MERGE_GAP_PX_MIN);
-  const mergeGapXRatio = mergeGapPixels / analysisWidth;
-  const mergeGapYRatio = mergeGapPixels / analysisHeight;
-  const mergedRegions = filteredRegions.map((region) => ({ ...region }));
-
-  let didMerge = true;
-  while (didMerge) {
-    didMerge = false;
-
-    for (let leftIndex = 0; leftIndex < mergedRegions.length; leftIndex += 1) {
-      for (let rightIndex = leftIndex + 1; rightIndex < mergedRegions.length; rightIndex += 1) {
-        const leftRegion = mergedRegions[leftIndex];
-        const rightRegion = mergedRegions[rightIndex];
-
-        const overlapsOrNearHorizontally = leftRegion.minXRatio <= rightRegion.maxXRatio + mergeGapXRatio
-          && leftRegion.maxXRatio >= rightRegion.minXRatio - mergeGapXRatio;
-        const overlapsOrNearVertically = leftRegion.minYRatio <= rightRegion.maxYRatio + mergeGapYRatio
-          && leftRegion.maxYRatio >= rightRegion.minYRatio - mergeGapYRatio;
-
-        if (!overlapsOrNearHorizontally || !overlapsOrNearVertically) {
-          continue;
+  for (const [rootIndex, root] of cells) {
+    // Deleting the visited cells is safe while iterating over a map.
+    cells.delete(rootIndex);
+    const region = { ...root };
+    const pending = [rootIndex];
+    while (pending.length > 0) {
+      const cellIndex = pending.pop();
+      const column = cellIndex % columnCount;
+      const row = Math.floor(cellIndex / columnCount);
+      for (let nextRow = Math.max(0, row - 1); nextRow <= Math.min(rowCount - 1, row + 1); nextRow += 1) {
+        for (let nextColumn = Math.max(0, column - 1); nextColumn <= Math.min(columnCount - 1, column + 1); nextColumn += 1) {
+          const nextIndex = nextRow * columnCount + nextColumn;
+          const cell = cells.get(nextIndex);
+          if (cell) {
+            cells.delete(nextIndex);
+            pending.push(nextIndex);
+            region.pixelCount += cell.pixelCount;
+            region.minX = Math.min(region.minX, cell.minX);
+            region.minY = Math.min(region.minY, cell.minY);
+            region.maxX = Math.max(region.maxX, cell.maxX);
+            region.maxY = Math.max(region.maxY, cell.maxY);
+          }
         }
-
-        const mergedPixelCount = leftRegion.pixelCount + rightRegion.pixelCount;
-        const mergedMeanStrength = mergedPixelCount > 0
-          ? ((leftRegion.meanStrength * leftRegion.pixelCount) + (rightRegion.meanStrength * rightRegion.pixelCount)) / mergedPixelCount
-          : leftRegion.meanStrength;
-
-        mergedRegions[leftIndex] = {
-          pixelCount: mergedPixelCount,
-          meanStrength: mergedMeanStrength,
-          minXRatio: Math.min(leftRegion.minXRatio, rightRegion.minXRatio),
-          minYRatio: Math.min(leftRegion.minYRatio, rightRegion.minYRatio),
-          maxXRatio: Math.max(leftRegion.maxXRatio, rightRegion.maxXRatio),
-          maxYRatio: Math.max(leftRegion.maxYRatio, rightRegion.maxYRatio)
-        };
-
-        mergedRegions.splice(rightIndex, 1);
-        didMerge = true;
-        break;
       }
+    }
+    regions.push(region);
+  }
 
-      if (didMerge) {
-        break;
-      }
+  const keptRegions = [];
+  const maxRegionCount = Math.round(48 + sensitivityRatio * 1952);
+  for (const region of regions.sort((left, right) => right.pixelCount - left.pixelCount)) {
+    if (keptRegions.length >= maxRegionCount) {
+      break;
+    }
+    const isInsideAnother = keptRegions.some((kept) => (
+      region.minX >= kept.minX && region.maxX <= kept.maxX && region.minY >= kept.minY && region.maxY <= kept.maxY
+    ));
+    if (!isInsideAnother) {
+      keptRegions.push(region);
     }
   }
 
-  const maxRegionItems = Math.round(
-    DIFF_REGION_MAX_ITEMS_MIN
-    + sensitivityRatio * (DIFF_REGION_MAX_ITEMS_MAX - DIFF_REGION_MAX_ITEMS_MIN)
-  );
-
-  return mergedRegions
-    .sort((leftRegion, rightRegion) => rightRegion.pixelCount - leftRegion.pixelCount)
-    .slice(0, maxRegionItems);
+  return {
+    isIdentical,
+    regions: keptRegions.map((region) => ({
+      minXRatio: region.minX / width,
+      minYRatio: region.minY / height,
+      maxXRatio: (region.maxX + 1) / width,
+      maxYRatio: (region.maxY + 1) / height
+    }))
+  };
 }
 
 /**
- * Reads the pixels of both images, scaled down to the resolution used by the analysis.
+ * Reads the pixels of both images at the size of the smallest one, or less for very large images.
  *
- * @returns {object | null} Input of `findDifferenceRegions`, or null when the images cannot be compared.
+ * @returns {object} Input of `findDifferenceRegions`.
  */
 function readComparedPixels() {
-  const width = image?.naturalWidth ?? 0;
-  const height = image?.naturalHeight ?? 0;
-  if (width <= 0 || height <= 0 || compareImage?.naturalWidth !== width || compareImage.naturalHeight !== height) {
-    return null;
-  }
-
-  const sensitivityRatio = clamp(compareDiffSensitivity, 1, 100) / 100;
-  const maxDimension = Math.round(
-    DIFF_ANALYSIS_MAX_DIMENSION_MIN
-    + (sensitivityRatio ** 2) * (DIFF_ANALYSIS_MAX_DIMENSION_MAX - DIFF_ANALYSIS_MAX_DIMENSION_MIN)
-  );
-  const scale = Math.min(1, maxDimension / Math.max(width, height));
-  const analysisWidth = Math.max(1, Math.round(width * scale));
-  const analysisHeight = Math.max(1, Math.round(height * scale));
+  const sensitivityRatio = compareDiffSensitivity / 100;
+  const maxDimension = DIFF_ANALYSIS_MAX_DIMENSION_MIN
+    + (sensitivityRatio ** 2) * (DIFF_ANALYSIS_MAX_DIMENSION_MAX - DIFF_ANALYSIS_MAX_DIMENSION_MIN);
+  const commonWidth = Math.min(image.naturalWidth, compareImage.naturalWidth);
+  const commonHeight = Math.min(image.naturalHeight, compareImage.naturalHeight);
+  const scale = Math.min(1, maxDimension / Math.max(commonWidth, commonHeight));
+  const width = Math.max(1, Math.round(commonWidth * scale));
+  const height = Math.max(1, Math.round(commonHeight * scale));
 
   const [basePixels, comparePixels] = [image, compareImage].map((sourceImage) => {
     const canvas = document.createElement('canvas');
-    canvas.width = analysisWidth;
-    canvas.height = analysisHeight;
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) {
-      return null;
-    }
-
-    // Keep nearest-neighbor sampling to preserve tiny per-pixel differences when downscaling.
-    context.imageSmoothingEnabled = false;
-    context.drawImage(sourceImage, 0, 0, analysisWidth, analysisHeight);
-    return context.getImageData(0, 0, analysisWidth, analysisHeight).data;
+    // Averages the source pixels, where the nearest one alone would hide the changes around it.
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(sourceImage, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height).data;
   });
 
-  return basePixels && comparePixels
-    ? { basePixels, comparePixels, analysisWidth, analysisHeight, scale, sensitivityRatio }
-    : null;
+  return { basePixels, comparePixels, width, height, threshold: getDifferenceThreshold(), sensitivityRatio };
 }
 
 /**
@@ -641,11 +508,13 @@ function stopCompareDifferenceWorker() {
 }
 
 /**
- * Displays the regions found by an analysis, keeping the selected position when possible.
+ * Displays the result of an analysis, keeping the selected position when possible.
  *
- * @param {object[]} regions Regions returned by `findDifferenceRegions`.
+ * @param {string} status Key of `DIFF_STATUS_TEXTS`, shown when there is no region.
+ * @param {object[]} [regions] Regions returned by `findDifferenceRegions`.
  */
-function applyCompareDifferenceRegions(regions) {
+function applyCompareDifferenceResult(status, regions = []) {
+  compareDiffStatus = status;
   compareDiffRegions = regions;
   compareDiffCurrentIndex = regions.length > 0 ? clamp(compareDiffCurrentIndex, 0, regions.length - 1) : -1;
   renderCompareDifferenceOverlay();
@@ -655,9 +524,26 @@ function applyCompareDifferenceRegions(regions) {
  * Analyzes the loaded images in a worker, so the interface stays responsive.
  */
 function runCompareDifferenceAnalysis() {
-  const input = readComparedPixels();
-  if (!input) {
-    clearCompareDifferenceOverlay(true);
+  if (!isDifferenceAnalysisActive() || !image.complete || !compareImage.complete) {
+    // The analysis is scheduled again when the images are loaded.
+    return;
+  }
+
+  if (image.naturalWidth <= 0 || compareImage.naturalWidth <= 0) {
+    applyCompareDifferenceResult('failed');
+    return;
+  }
+
+  if (!haveSameProportions()) {
+    applyCompareDifferenceResult('different-proportions');
+    return;
+  }
+
+  let input;
+  try {
+    input = readComparedPixels();
+  } catch {
+    applyCompareDifferenceResult('failed');
     return;
   }
 
@@ -665,19 +551,20 @@ function runCompareDifferenceAnalysis() {
     self.onmessage = (event) => self.postMessage(findDifferenceRegions(event.data));`;
   const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
   const worker = new Worker(workerUrl);
+  const isReadAtFullSize = input.width === image.naturalWidth && input.width === compareImage.naturalWidth;
   URL.revokeObjectURL(workerUrl);
   compareDiffWorker = worker;
 
   worker.addEventListener('message', (event) => {
     if (worker === compareDiffWorker) {
       stopCompareDifferenceWorker();
-      applyCompareDifferenceRegions(event.data);
+      applyCompareDifferenceResult(event.data.isIdentical && isReadAtFullSize ? 'identical' : 'none', event.data.regions);
     }
   });
   worker.addEventListener('error', () => {
     if (worker === compareDiffWorker) {
       stopCompareDifferenceWorker();
-      clearCompareDifferenceOverlay(true);
+      applyCompareDifferenceResult('failed');
     }
   });
   worker.postMessage(input, [input.basePixels.buffer, input.comparePixels.buffer]);
@@ -691,6 +578,8 @@ function runCompareDifferenceAnalysis() {
 function scheduleCompareDifferenceAnalysis(delayMs = 0) {
   window.clearTimeout(compareDiffTimeoutId);
   stopCompareDifferenceWorker();
-  clearCompareDifferenceOverlay(false);
+  compareDiffStatus = 'pending';
+  compareDiffRegions = [];
+  renderCompareDifferenceOverlay();
   compareDiffTimeoutId = window.setTimeout(runCompareDifferenceAnalysis, delayMs);
 }

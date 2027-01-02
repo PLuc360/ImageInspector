@@ -89,10 +89,6 @@ body.vscode-high-contrast-light .layout {
   -ms-interpolation-mode: nearest-neighbor;
 }
 
-.canvas-hidden {
-  display: none;
-}
-
 .pipette-color-result {
   display: none;
   position: absolute;
@@ -308,6 +304,27 @@ body {
   display: none;
 }
 
+/* Identical pixels are black, including where both images are transparent. */
+.preview-body.difference-mode #preview-image {
+  background: #000;
+}
+
+.preview-body.difference-mode .compare-image {
+  mix-blend-mode: difference;
+}
+
+/* Enlarged pixels of different sizes never match. */
+.preview-body.is-resampled img {
+  image-rendering: auto;
+}
+
+/* The script sets how much the differences are brightened. */
+.compare-amplifier {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .compare-divider {
   position: absolute;
   top: 0;
@@ -502,6 +519,7 @@ body {
 .zoom-toolbar #pipette-tool.is-active,
 .zoom-toolbar #compare-tool.is-active,
 .zoom-toolbar #compare-side-by-side.is-active,
+.zoom-toolbar #compare-difference.is-active,
 .zoom-toolbar #info-toggle.is-active {
   background: var(--toolbar-green-accent-bg);
   border-color: var(--toolbar-control-border-color);
@@ -515,6 +533,7 @@ body {
 .zoom-toolbar #pipette-tool.is-active:hover,
 .zoom-toolbar #compare-tool.is-active:hover,
 .zoom-toolbar #compare-side-by-side.is-active:hover,
+.zoom-toolbar #compare-difference.is-active:hover,
 .zoom-toolbar #info-toggle.is-active:hover {
   background: var(--toolbar-green-accent-bg-hover);
 }
@@ -580,21 +599,15 @@ body {
   display: none;
 }
 
-.compare-controls:not(.is-side-by-side) .compare-toolbar-group-diff-nav,
-.compare-controls:not(.is-side-by-side) .compare-toolbar-group-diff-display {
-  display: none;
-}
-
-.compare-controls.is-side-by-side .compare-orientation-button,
-.compare-controls.is-side-by-side #compare-slider {
+.compare-controls[data-mode='split'] .compare-toolbar-group-diff-nav,
+.compare-controls[data-mode='split'] .compare-toolbar-group-diff-display,
+.compare-controls:not([data-mode='split']) .compare-orientation-button,
+.compare-controls:not([data-mode='split']) #compare-slider,
+.compare-controls:not([data-mode='side-by-side']) .compare-diff-target {
   display: none;
 }
 
 .compare-diff-nav {
-  display: none;
-}
-
-.compare-controls.is-side-by-side .compare-diff-nav {
   display: inline-flex;
   align-items: center;
 }
@@ -603,7 +616,7 @@ body {
 .compare-diff-next,
 .compare-diff-target,
 .compare-diff-all,
-.compare-diff-autocenter {
+.compare-diff-zoom {
   border: 1px solid var(--toolbar-control-border-color);
   background: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
@@ -620,7 +633,7 @@ body {
 .compare-diff-next:hover,
 .compare-diff-target:hover,
 .compare-diff-all:hover,
-.compare-diff-autocenter:hover {
+.compare-diff-zoom:hover {
   background: var(--vscode-button-secondaryHoverBackground);
 }
 
@@ -628,7 +641,7 @@ body {
 .compare-diff-next:disabled,
 .compare-diff-target:disabled,
 .compare-diff-all:disabled,
-.compare-diff-autocenter:disabled {
+.compare-diff-zoom:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -643,19 +656,20 @@ body {
   background: var(--toolbar-green-accent-bg-hover);
 }
 
-.compare-diff-autocenter.is-active {
+.compare-diff-zoom.is-active {
   background: var(--toolbar-green-accent-bg);
   border-color: var(--toolbar-control-border-color);
   color: var(--vscode-foreground);
 }
 
-.compare-diff-autocenter.is-active:hover {
+.compare-diff-zoom.is-active:hover {
   background: var(--toolbar-green-accent-bg-hover);
 }
 
 .compare-diff-index {
   min-width: 40px;
   justify-content: center;
+  white-space: nowrap;
   color: var(--vscode-descriptionForeground);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
@@ -722,6 +736,7 @@ body {
 }
 
 .compare-pick-button,
+.compare-swap-button,
 .compare-orientation-button {
   border: 1px solid var(--toolbar-control-border-color);
   background: var(--vscode-button-secondaryBackground);
@@ -747,11 +762,13 @@ body {
 }
 
 .compare-pick-button:hover,
+.compare-swap-button:hover,
 .compare-orientation-button:hover {
   background: var(--vscode-button-secondaryHoverBackground);
 }
 
 .compare-pick-button:focus-visible,
+.compare-swap-button:focus-visible,
 .compare-orientation-button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
@@ -838,13 +855,32 @@ body {
   box-shadow: 0 0 0 3px rgba(var(--toolbar-green-accent-rgb), 0.32);
 }
 
-.compare-image-label {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.78rem;
+.compare-caption {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 3px 10px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--vscode-editorWidget-background) 95%, transparent);
+  font-size: 0.75rem;
   white-space: nowrap;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.compare-caption-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: min(200px, 28vw);
+}
+
+.compare-caption-details {
+  flex-shrink: 0;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
 }
 
 .meta-row {

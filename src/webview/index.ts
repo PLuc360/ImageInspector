@@ -7,6 +7,8 @@ export {
   buildErrorWebview,
   buildFolderGalleryLoadingWebview,
   buildFolderGalleryWebview,
+  type CompareViewMode,
+  type ComparisonViewModel,
   type IcoVariantViewModel,
   type ImageDetailsViewModel
 } from './htmlBuilders';

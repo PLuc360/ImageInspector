@@ -241,4 +241,7 @@ function handleWindowBlur() {
   if (isDraggingCompareDivider) {
     endCompareDividerDrag();
   }
+
+  // The key release is not received.
+  setOtherImageShown(false);
 }

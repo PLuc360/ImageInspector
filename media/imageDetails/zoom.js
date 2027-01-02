@@ -201,12 +201,11 @@ function applyFitSizing() {
     compareImage.style.width = `${String(fitWidth)}px`;
   }
 
-  if (isSideBySideCompareActive()) {
-    applyCompareSplit();
-  } else {
+  if (!isSideBySideCompareActive()) {
     previewBody.style.width = '100%';
     previewBody.style.height = '100%';
   }
+  applyCompareSplit();
 }
 
 /**
@@ -263,14 +262,12 @@ function updateView() {
 
     fitReflowFrameId = requestAnimationFrame(() => {
       applyFitSizing();
-      applyCompareSplit();
       updatePanAvailability(false);
       updateZoomLabel();
       fitReflowFrameId = null;
     });
 
     updateZoomLabel();
-    applyCompareSplit();
     requestOverviewMapViewportUpdate();
     requestPipetteLoupeUpdate();
     renderCropSelectionBox();
@@ -286,16 +283,14 @@ function updateView() {
       compareImage.style.width = `${String(renderedWidth)}px`;
     }
   }
-  if (isSideBySideCompareActive()) {
-    applyCompareSplit();
-  } else {
+  if (!isSideBySideCompareActive()) {
     previewBody.style.width = 'max-content';
     previewBody.style.height = 'max-content';
   }
+  applyCompareSplit();
   updatePanAvailability(true);
 
   updateZoomLabel();
-  applyCompareSplit();
   requestOverviewMapViewportUpdate();
   requestPipetteLoupeUpdate();
   renderCropSelectionBox();
@@ -335,6 +330,9 @@ function setZoom(nextZoom, anchor = null) {
   if (!image || !preview) {
     return;
   }
+
+  // The positions below are those of the main image in its own half.
+  setOtherImageShown(false);
 
   const pane = getMainPaneRect();
   const position = anchor ? { ...anchor } : { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 };
@@ -492,8 +490,7 @@ function applyInitialViewModeForCurrentImage(token, attempt = 0) {
 
   const naturalWidth = image.naturalWidth;
   const naturalHeight = image.naturalHeight;
-  const viewportWidth = preview.clientWidth;
-  const viewportHeight = preview.clientHeight;
+  const { width: viewportWidth, height: viewportHeight } = getMainPaneRect();
 
   if (naturalWidth <= 0 || naturalHeight <= 0 || viewportWidth <= 0 || viewportHeight <= 0) {
     if (attempt >= 12) {

@@ -72,6 +72,21 @@ export interface ImageDetailsViewModel {
   exif?: ExifSummary;
 }
 
+/** Layout of two compared images. */
+export type CompareViewMode = 'split' | 'side-by-side' | 'difference';
+
+/**
+ * Represents the image compared to the displayed one.
+ */
+export interface ComparisonViewModel {
+  source: string;
+  label: string;
+  sizeText: string;
+  /** The page keeps its current mode when it is not given. */
+  mode?: CompareViewMode;
+  orientation?: 'vertical' | 'horizontal';
+}
+
 /**
  * Represents one selectable ICO variant displayed in the gallery.
  */
@@ -107,8 +122,7 @@ export function buildCustomEditorWebview(
     canUndoPersistedEdit?: boolean;
     canRedoPersistedEdit?: boolean;
     icoVariants?: IcoVariantViewModel[];
-    comparisonImageSource?: string;
-    comparisonImageLabel?: string;
+    comparison?: ComparisonViewModel;
     galleryNavigation?: {
       enabled?: boolean;
       hasPrevious?: boolean;
@@ -134,9 +148,6 @@ export function buildCustomEditorWebview(
   const loupeVirtualResolution = options?.pipetteLoupeVirtualResolution ?? 25;
   const loupeZoomAtMinImageZoom = options?.pipetteLoupeZoomAtMinImageZoom ?? 6;
   const loupeZoomAtMaxImageZoom = options?.pipetteLoupeZoomAtMaxImageZoom ?? 2;
-  const comparisonImageSource = options?.comparisonImageSource ?? '';
-  const comparisonImageLabel = options?.comparisonImageLabel ?? '';
-  const hasComparisonImage = comparisonImageSource.length > 0;
   const galleryNavigationEnabled = options?.galleryNavigation?.enabled === true;
   const galleryHasPrevious = options?.galleryNavigation?.hasPrevious === true;
   const galleryHasNext = options?.galleryNavigation?.hasNext === true;
@@ -231,6 +242,8 @@ export function buildCustomEditorWebview(
   <div
     class="layout"
     data-file-path="${escapeHtml(details.absolutePath)}"
+    data-file-size="${escapeHtml(details.sizeText)}"
+    data-comparison="${options?.comparison ? escapeHtml(JSON.stringify(options.comparison)) : ''}"
     data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
     data-preview-background-rgb="${escapeHtml(previewBackgroundRgb)}"
     data-save-edits-to-original-file="${saveEditsToOriginalFile ? 'true' : 'false'}"
@@ -352,6 +365,15 @@ export function buildCustomEditorWebview(
               </svg>
             </span>
           </button>
+          <button id="compare-difference" type="button" title="Show only what changed" aria-label="Show only what changed" aria-pressed="false">
+            <span class="icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
+                <path d="M10 5.4a5.4 5.4 0 0 1 0 9.2 5.4 5.4 0 0 1 0-9.2z" fill="currentColor"/>
+                <circle cx="7.2" cy="10" r="5.4" stroke="currentColor" stroke-width="1.4"/>
+                <circle cx="12.8" cy="10" r="5.4" stroke="currentColor" stroke-width="1.4"/>
+              </svg>
+            </span>
+          </button>
         </div>
         <div class="toolbar-group toolbar-group-inspect" role="group" aria-label="Inspection controls">
           <button id="custom-background-toggle" type="button" title="Use custom background" aria-label="Use custom background" aria-pressed="false">
@@ -382,13 +404,20 @@ export function buildCustomEditorWebview(
           </button>
         </div>
       </div>
-      <div id="compare-controls" class="compare-controls${hasComparisonImage ? '' : ' is-hidden'}" aria-label="Comparison controls">
+      <div id="compare-controls" class="compare-controls is-hidden" data-mode="split" aria-label="Comparison controls">
         <div class="compare-toolbar-group compare-toolbar-group-source" role="group" aria-label="Comparison source controls">
-          <button id="compare-pick" type="button" class="compare-pick-button" aria-label="Choose comparison image">
+          <button id="compare-pick" type="button" class="compare-pick-button" title="Choose comparison image" aria-label="Choose comparison image">
             <span class="icon" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
                 <path d="M3.25 5.75a1.5 1.5 0 0 1 1.5-1.5h4.1l1.2 1.5h5.2a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H4.75a1.5 1.5 0 0 1-1.5-1.5v-8.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
                 <path d="M10 8.1v4M8 10.1h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </button>
+          <button id="compare-swap" type="button" class="compare-swap-button" title="Swap images (hold X to do it temporarily)" aria-label="Swap images">
+            <span class="icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
+                <path d="M4 7h11.5M12.5 4l3 3-3 3M16 13H4.5M7.5 10l-3 3 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </span>
           </button>
@@ -401,14 +430,13 @@ export function buildCustomEditorWebview(
             </span>
           </button>
           <input id="compare-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Comparison split" />
-          <span id="compare-image-label" class="compare-image-label">${hasComparisonImage ? escapeHtml(comparisonImageLabel) : 'No comparison image'}</span>
         </div>
         <div class="compare-toolbar-group compare-toolbar-group-diff-nav" role="group" aria-label="Difference navigation controls">
-          <button id="compare-diff-prev" type="button" class="compare-diff-nav compare-diff-prev" aria-label="Previous difference" title="Previous difference">
+          <button id="compare-diff-prev" type="button" class="compare-diff-nav compare-diff-prev" aria-label="Previous difference" title="Previous difference (P)">
             <span class="icon" aria-hidden="true">◀</span>
           </button>
-          <span id="compare-diff-index" class="compare-diff-nav compare-diff-index" aria-live="polite">0/0</span>
-          <button id="compare-diff-next" type="button" class="compare-diff-nav compare-diff-next" aria-label="Next difference" title="Next difference">
+          <span id="compare-diff-index" class="compare-diff-nav compare-diff-index" aria-live="polite"></span>
+          <button id="compare-diff-next" type="button" class="compare-diff-nav compare-diff-next" aria-label="Next difference" title="Next difference (N)">
             <span class="icon" aria-hidden="true">▶</span>
           </button>
         </div>
@@ -431,7 +459,7 @@ export function buildCustomEditorWebview(
               </svg>
             </span>
           </button>
-          <button id="compare-diff-autocenter" type="button" class="compare-diff-nav compare-diff-autocenter" aria-label="Auto-center selected difference" title="Auto-center selected difference" aria-pressed="false">
+          <button id="compare-diff-zoom" type="button" class="compare-diff-nav compare-diff-zoom" aria-label="Zoom to the selected difference" title="Zoom to the selected difference" aria-pressed="false">
             <span class="icon" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
                 <circle cx="10" cy="10" r="5.2" stroke="currentColor" stroke-width="1.2"/>
@@ -448,7 +476,8 @@ export function buildCustomEditorWebview(
         </div>
       </div>
       <canvas id="compare-diff-overlay" class="compare-diff-overlay is-hidden" aria-hidden="true"></canvas>
-      <canvas id="compare-diff-overlay-secondary" class="compare-diff-overlay is-hidden" aria-hidden="true"></canvas>
+      <div id="compare-caption-first" class="compare-caption is-hidden"><span class="compare-caption-name"></span><span class="compare-caption-details"></span></div>
+      <div id="compare-caption-second" class="compare-caption is-hidden"><span class="compare-caption-name"></span><span class="compare-caption-details"></span></div>
       <aside id="info-overlay" class="info-overlay is-hidden" aria-label="Image information">
         <div id="info-overlay-handle" class="info-overlay-handle" title="Move">
           <span class="drag-icon" aria-hidden="true">⋮⋮</span>
@@ -485,9 +514,9 @@ export function buildCustomEditorWebview(
       <div class="preview-scroll">
         <div class="preview-body">
           <img id="preview-image" crossorigin="anonymous" src="${escapeHtml(imageSource)}" alt="${escapeHtml(details.fileName)}" class="img-pixelated" />
-          <img id="compare-image" crossorigin="anonymous" class="compare-image${hasComparisonImage ? '' : ' is-hidden'} img-pixelated" src="${hasComparisonImage ? escapeHtml(comparisonImageSource) : ''}" alt="Comparison image" />
-          <div id="compare-divider" class="compare-divider${hasComparisonImage ? '' : ' is-hidden'}" aria-hidden="true"></div>
-          <canvas id="pipette-canvas" class="canvas-hidden"></canvas>
+          <img id="compare-image" crossorigin="anonymous" class="compare-image is-hidden img-pixelated" alt="Comparison image" />
+          <div id="compare-amplifier" class="compare-amplifier is-hidden" aria-hidden="true"></div>
+          <div id="compare-divider" class="compare-divider is-hidden" aria-hidden="true"></div>
           <div id="pipette-color-result" class="pipette-color-result"></div>
           <canvas id="pipette-zoom-loupe" width="64" height="64" class="pipette-zoom-loupe"></canvas>
         </div>

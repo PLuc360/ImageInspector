@@ -14,6 +14,7 @@ import { getImageDetails } from './imageDetails';
 import { type CropBounds, editRasterImage, type ImageEditOperation } from './imageEditing';
 import { handleImageMenuMessage, promptImageRename } from './imageFileActions';
 import {
+  formatBytes,
   getFileVersionInfo,
   getImageLoadErrorMessage,
   getLowercaseExtension,
@@ -23,7 +24,7 @@ import { getWebviewImageSource } from './imageSources';
 import { clampInteger, getImageInspectorSettings, isPipetteColorFormat } from './settings';
 import { getSharp } from './sharpLoader';
 import { mirrorSvgFile, rotateSvgFile } from './svgEditing';
-import { buildCustomEditorWebview, buildErrorWebview } from './webview';
+import { buildCustomEditorWebview, buildErrorWebview, type CompareViewMode, type ComparisonViewModel } from './webview';
 
 /** Long enough to avoid displaying a file that is still being written. */
 const FILE_CHANGE_DELAY_MS = 300;
@@ -52,6 +53,21 @@ function sanitizeCropBounds(bounds: CropBounds | undefined): CropBounds | undefi
   }
 
   return { left, top, width, height };
+}
+
+/** Image compared to the one displayed in a panel, and how it is displayed. */
+interface PanelComparison extends Pick<ComparisonViewModel, 'mode' | 'orientation'> {
+  uri: vscode.Uri;
+}
+
+/**
+ * Reads a comparison mode received from the webview.
+ *
+ * @param mode Candidate mode.
+ * @returns Comparison mode, or undefined when invalid.
+ */
+function parseCompareViewMode(mode: unknown): CompareViewMode | undefined {
+  return mode === 'split' || mode === 'side-by-side' || mode === 'difference' ? mode : undefined;
 }
 
 /**
@@ -88,6 +104,8 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   private readonly editQueueByFilePath = new Map<string, Promise<void>>();
   private readonly editHistory = new EditHistory();
   private readonly renderedVersionByPanel = new Map<vscode.WebviewPanel, string>();
+  /** Restores the comparison when a page is rendered again, for example after a saved edit. */
+  private readonly comparisonByPanel = new WeakMap<vscode.WebviewPanel, PanelComparison>();
   private readonly galleryNavigationByPanel = new Map<vscode.WebviewPanel, { orderedFilePaths: string[]; currentPosition: number }>();
   private readonly pendingGalleryNavigationByUri = new Map<string, { orderedFilePaths: string[]; currentPosition: number }>();
 
@@ -160,7 +178,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
             return;
           }
 
-          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number; format?: unknown; filePath?: unknown; error?: unknown };
+          const webviewMessage = message as { type: string; direction?: string; axis?: string; bounds?: CropBounds; value?: number; format?: unknown; filePath?: unknown; error?: unknown; mode?: unknown; orientation?: unknown };
           const currentImageUri = this.openPanels.get(webviewPanel) ?? document.uri;
           if (webviewMessage.type === 'set-auto-crop-sensitivity') {
             if (typeof webviewMessage.value === 'number' && Number.isFinite(webviewMessage.value)) {
@@ -181,7 +199,26 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
           }
 
           if (webviewMessage.type === 'pick-compare-image') {
-            void this.promptComparisonImageForPanel(webviewPanel, currentImageUri);
+            void this.promptComparisonImageForPanel(webviewPanel, currentImageUri, parseCompareViewMode(webviewMessage.mode));
+            return;
+          }
+
+          if (webviewMessage.type === 'clear-compare-image') {
+            this.comparisonByPanel.delete(webviewPanel);
+            return;
+          }
+
+          if (webviewMessage.type === 'set-compare-view') {
+            const comparison = this.comparisonByPanel.get(webviewPanel);
+            if (comparison) {
+              comparison.mode = parseCompareViewMode(webviewMessage.mode);
+              comparison.orientation = webviewMessage.orientation === 'horizontal' ? 'horizontal' : 'vertical';
+            }
+            return;
+          }
+
+          if (webviewMessage.type === 'swap-compare-images') {
+            this.enqueueFileEdit(currentImageUri, () => this.swapComparedImages(webviewPanel, currentImageUri));
             return;
           }
 
@@ -340,6 +377,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     const fileVersionInfo = await getFileVersionInfo(filePath);
     const details = await getImageDetails(filePath, fileVersionInfo);
     const imageSrc = await getWebviewImageSource(panel.webview, filePath, fileVersionInfo);
+    const comparison = await this.getComparisonViewModel(panel);
     this.renderedVersionByPanel.set(panel, fileVersionInfo.key);
 
     panel.webview.html = buildCustomEditorWebview(
@@ -356,6 +394,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
         canUndoPersistedEdit: this.editHistory.peek('undo', filePath) !== undefined,
         canRedoPersistedEdit: this.editHistory.peek('redo', filePath) !== undefined,
         icoVariants,
+        comparison,
         galleryNavigation: {
           enabled: hasGalleryNavigation,
           hasPrevious: hasGalleryNavigation && navigationPosition > 0,
@@ -450,6 +489,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     const imageUri = vscode.Uri.file(orderedFilePaths[position]);
     this.setGalleryNavigationForPanel(panel, orderedFilePaths, position);
     this.openPanels.set(panel, imageUri);
+    this.comparisonByPanel.delete(panel);
     panel.title = path.basename(imageUri.fsPath);
     ImageFolderGalleryPanel.selectImage(imageUri.fsPath);
     await this.renderPanelContent(panel, imageUri);
@@ -590,6 +630,12 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       invalidateFileCaches(filePath);
       for (const navigation of this.galleryNavigationByPanel.values()) {
         navigation.orderedFilePaths = navigation.orderedFilePaths.map(renamePath);
+      }
+      for (const panel of this.openPanels.keys()) {
+        const comparison = this.comparisonByPanel.get(panel);
+        if (comparison?.uri.fsPath === filePath) {
+          comparison.uri = newUri;
+        }
       }
       for (const panel of panels) {
         if (this.openPanels.has(panel) && this.documentPathByPanel.get(panel) !== filePath) {
@@ -793,6 +839,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     if (this.openPanels.get(panel)?.fsPath !== primaryImageUri.fsPath) {
       // The tab was already open, and moved to another image. The gallery selection must not change.
       this.openPanels.set(panel, primaryImageUri);
+      this.comparisonByPanel.delete(panel);
       panel.title = path.basename(primaryImageUri.fsPath);
       await this.renderPanelContent(panel, primaryImageUri);
     }
@@ -938,34 +985,94 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   }
 
   /**
+   * Describes the comparison of a panel for its page.
+   *
+   * @param panel Image inspector panel.
+   * @returns Comparison data, or undefined when there is none or its file can no longer be read.
+   */
+  private async getComparisonViewModel(panel: vscode.WebviewPanel): Promise<ComparisonViewModel | undefined> {
+    const comparison = this.comparisonByPanel.get(panel);
+    if (!comparison) {
+      return undefined;
+    }
+
+    const { uri, mode, orientation } = comparison;
+    try {
+      const fileVersionInfo = await getFileVersionInfo(uri.fsPath);
+      return {
+        source: await getWebviewImageSource(panel.webview, uri.fsPath, fileVersionInfo),
+        label: path.basename(uri.fsPath),
+        sizeText: formatBytes(fileVersionInfo.sizeBytes),
+        ...(mode ? { mode } : {}),
+        ...(orientation ? { orientation } : {})
+      };
+    } catch {
+      this.comparisonByPanel.delete(panel);
+      return undefined;
+    }
+  }
+
+  /**
    * Sends the comparison image to the target webview panel.
    * @param panel Target image inspector panel.
    * @param comparisonImageUri Comparison image URI.
-   * @param viewMode Comparison mode to activate when provided.
+   * @param viewMode Comparison mode to activate, the current one by default.
    */
   private async setComparisonImageForPanel(
     panel: vscode.WebviewPanel,
     comparisonImageUri: vscode.Uri,
     viewMode?: CompareViewMode
   ): Promise<void> {
-    const comparisonFileVersion = await getFileVersionInfo(comparisonImageUri.fsPath);
-
-    await panel.webview.postMessage({
-      type: 'set-compare-image',
-      source: await getWebviewImageSource(panel.webview, comparisonImageUri.fsPath, comparisonFileVersion),
-      label: path.basename(comparisonImageUri.fsPath),
-      ...(viewMode ? { mode: viewMode } : {})
+    const previous = this.comparisonByPanel.get(panel);
+    this.comparisonByPanel.set(panel, {
+      uri: comparisonImageUri,
+      mode: viewMode ?? previous?.mode,
+      orientation: previous?.orientation
     });
+
+    const comparison = await this.getComparisonViewModel(panel);
+    if (comparison) {
+      await panel.webview.postMessage({ type: 'set-compare-image', ...comparison });
+    } else {
+      void vscode.window.showErrorMessage(`Unable to read ${path.basename(comparisonImageUri.fsPath)}.`);
+    }
+  }
+
+  /**
+   * Displays the comparison image as the main one, and the other way around.
+   *
+   * @param panel Target image inspector panel.
+   * @param currentImageUri URI of the currently displayed image.
+   */
+  private async swapComparedImages(panel: vscode.WebviewPanel, currentImageUri: vscode.Uri): Promise<void> {
+    const comparison = this.comparisonByPanel.get(panel);
+    if (!comparison || this.openPanels.get(panel) !== currentImageUri) {
+      return;
+    }
+
+    const nextImageUri = comparison.uri;
+    comparison.uri = currentImageUri;
+    this.openPanels.set(panel, nextImageUri);
+    try {
+      await this.renderPanelContent(panel, nextImageUri);
+      panel.title = path.basename(nextImageUri.fsPath);
+    } catch (error) {
+      comparison.uri = nextImageUri;
+      this.openPanels.set(panel, currentImageUri);
+      void vscode.window.showErrorMessage(getImageLoadErrorMessage(nextImageUri.fsPath, error));
+    }
   }
 
   /**
    * Prompts the user for a comparison image and sends it to the target webview.
    * @param panel Target image inspector panel.
    * @param currentImageUri URI of the currently displayed image.
+   * @param viewMode Comparison mode to activate, the current one by default.
    */
   private async promptComparisonImageForPanel(
     panel: vscode.WebviewPanel,
-    currentImageUri: vscode.Uri
+    currentImageUri: vscode.Uri,
+    viewMode?: CompareViewMode
   ): Promise<void> {
     const selectedUris = await vscode.window.showOpenDialog({
       canSelectFiles: true,
@@ -983,8 +1090,6 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       return;
     }
 
-    await this.setComparisonImageForPanel(panel, comparisonImageUri);
+    await this.setComparisonImageForPanel(panel, comparisonImageUri, viewMode);
   }
 }
-
-export type CompareViewMode = 'split' | 'side-by-side';

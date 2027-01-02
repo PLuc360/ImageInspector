@@ -15,7 +15,7 @@ import {
   resolveGalleryImageMeta
 } from './galleryCache';
 import { deleteImageFiles, handleImageMenuMessage } from './imageFileActions';
-import type { CompareViewMode, ImageDetailsCustomEditorProvider } from './imageDetailsEditor';
+import type { ImageDetailsCustomEditorProvider } from './imageDetailsEditor';
 import {
   compareFileNames,
   type FileVersionInfo,
@@ -30,7 +30,8 @@ import { getSharp } from './sharpLoader';
 import {
   buildErrorWebview,
   buildFolderGalleryLoadingWebview,
-  buildFolderGalleryWebview
+  buildFolderGalleryWebview,
+  type CompareViewMode
 } from './webview';
 
 const NEW_IMAGES_BATCH_SIZE = 48;

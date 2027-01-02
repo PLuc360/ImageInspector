@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.25.0] - 2027-01-02
+### Added
+- A difference mode shows only what changed between two images: identical pixels are black.
+- The name, dimensions and file size of each compared image are displayed above it.
+- A button swaps the two compared images. Holding X does it temporarily, to see the changes blink in place.
+- The N and P keys move to the next and previous difference.
+
+### Changed
+- Differences are now detected between images of different sizes, when they have the same proportions.
+- Compression and resizing no longer create false differences at the default sensitivity, and the analysis is faster.
+- The automatic centering on a difference now zooms in on it.
+- The opened image is now on the left, or on top, in every comparison mode. It was on the right of the before/after split.
+- The comparison now stays open after a saved rotation, mirror or crop, or a change made by another program.
+- The comparison toolbar now tells whether the analysis is running, the images are identical, or they cannot be compared, instead of "0/0".
+
+### Fixed
+- The before/after images no longer shift after resizing the panel while zoomed in.
+- Transparent images no longer show the other image through them in the before/after split.
+- The frames around the differences no longer disappear on large images at high zoom.
+- The color picker now reads the compared image when the pointer is over it.
+
 ## [1.24.0] - 2027-01-02
 ### Added
 - The zoom level in the toolbar is now a list to choose fit mode or a level from 25% to 1600%. It also shows the actual percentage in fit mode.

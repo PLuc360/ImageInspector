@@ -140,6 +140,68 @@ test('the page is told when an edit cannot be saved', async () => {
   assert.equal(fs.readFileSync(filePath, 'utf8'), svg);
 });
 
+test('the comparison is kept after edits, swapped and forgotten', async () => {
+  const [first, second, third] = ['compare a.png', 'compare b.png', 'compare c.png'].map(inWork);
+  for (const [filePath, width] of [[first, 31], [second, 32], [third, 33]]) {
+    await sharp({ create: { width, height: 21, channels: 3, background: 'red' } }).png().toFile(filePath);
+  }
+  await extension.provider.openImageFromGallery([first, second, third].map((filePath) => ({ filePath })), 0, [0, 1, 2]);
+  const panel = extension.openedPanels.at(-1);
+  const readComparison = () => {
+    const json = /data-comparison="([^"]*)"/.exec(panel.webview.html)[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+    return json && JSON.parse(json);
+  };
+  const summarize = ({ label, mode, orientation }) => [label, mode, orientation];
+  assert.equal(readComparison(), '');
+
+  extension.pickedPath = second;
+  panel.receive({ type: 'pick-compare-image', mode: 'difference' });
+  await waitFor(() => panel.posted.at(-1)?.type === 'set-compare-image');
+  const sent = panel.posted.at(-1);
+  assert.deepEqual(summarize(sent), ['compare b.png', 'difference', undefined]);
+  assert.match(sent.source, /compare%20b\.png\?v=/);
+  assert.match(sent.sizeText, /^[\d.]+ B$/);
+
+  panel.receive({ type: 'set-compare-view', mode: 'split', orientation: 'horizontal' });
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.match(panel.webview.html, /21 × 31/);
+  assert.deepEqual(summarize(readComparison()), ['compare b.png', 'split', 'horizontal']);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await sharp({ create: { width: 34, height: 21, channels: 3, background: 'red' } }).png().toFile(first);
+  panel.webview.html = '';
+  extension.reportFileChange(first);
+  await waitFor(() => panel.webview.html !== '');
+  assert.deepEqual(summarize(readComparison()), ['compare b.png', 'split', 'horizontal']);
+
+  // The swapped image is the one that is edited.
+  await sendAndWaitForRender(panel, { type: 'swap-compare-images' });
+  assert.match(panel.webview.html, /32 × 21/);
+  assert.match(panel.webview.html, /data-gallery-navigation-position-label="2 \/ 3"/);
+  assert.equal(panel.title, 'compare b.png');
+  assert.deepEqual(summarize(readComparison()), ['compare a.png', 'split', 'horizontal']);
+  const unchanged = fs.readFileSync(first);
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.match(panel.webview.html, /21 × 32/);
+  assert.ok(fs.readFileSync(first).equals(unchanged));
+
+  await sendAndWaitForRender(panel, { type: 'navigate-gallery-image', direction: 'next' });
+  assert.equal(readComparison(), '');
+  extension.pickedPath = second;
+  panel.receive({ type: 'pick-compare-image' });
+  await waitFor(() => panel.posted.length > 1 && panel.posted.at(-1) !== sent);
+  panel.receive({ type: 'clear-compare-image' });
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.equal(readComparison(), '');
+
+  // A removed file no longer prevents the displayed image from being refreshed.
+  panel.receive({ type: 'pick-compare-image' });
+  const count = panel.posted.length;
+  await waitFor(() => panel.posted.length > count);
+  fs.unlinkSync(second);
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.equal(readComparison(), '');
+});
+
 test('deleting the displayed image shows the next one, then closes the last tab', async () => {
   const names = ['a', 'b', 'c'].map((name) => inWork(`delete-${name}.png`));
   for (const filePath of names) {

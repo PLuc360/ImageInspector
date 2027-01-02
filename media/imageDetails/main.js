@@ -77,6 +77,20 @@ window.addEventListener('keydown', (event) => {
       setFitMode();
       return;
     }
+
+    if (hasComparisonImage() && !cropMode) {
+      if (key.toLowerCase() === 'x') {
+        event.preventDefault();
+        setOtherImageShown(true);
+        return;
+      }
+
+      if (key.toLowerCase() === 'n' || key.toLowerCase() === 'p') {
+        event.preventDefault();
+        selectNextDifference(key.toLowerCase() === 'n' ? 1 : -1);
+        return;
+      }
+    }
   }
 
   if (key === 'Escape' && selectionMode) {
@@ -121,6 +135,12 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+window.addEventListener('keyup', (event) => {
+  if (event.key.toLowerCase() === 'x') {
+    setOtherImageShown(false);
+  }
+});
+
 preview?.addEventListener('contextmenu', (event) => {
   showImageContextMenu(event, [
     {
@@ -155,7 +175,7 @@ image?.addEventListener('load', () => {
   image.setAttribute('draggable', 'false');
   syncActiveIcoGalleryItemFromImage();
   syncOverviewMapSource();
-  refreshPipetteImageBuffer();
+  clearReadableCanvases();
   cropImageData = null;
   cropRatioBaseBounds = cropDraftBounds ? normalizeCropBounds(cropDraftBounds) : null;
   cropDraftBounds = cropDraftBounds ? fitCropBoundsToRatio(cropDraftBounds) : null;
@@ -164,19 +184,22 @@ image?.addEventListener('load', () => {
   requestOverviewMapViewportUpdate();
   updateCropModeUi();
 
-  if (isSideBySideCompareActive()) {
+  if (isDifferenceAnalysisActive()) {
     scheduleCompareDifferenceAnalysis();
   }
 });
 
-compareImage?.addEventListener('load', () => {
-  compareImage.setAttribute('draggable', 'false');
-  applyCompareSplit();
+for (const eventName of ['load', 'error']) {
+  compareImage?.addEventListener(eventName, () => {
+    compareImage.setAttribute('draggable', 'false');
+    clearReadableCanvases();
+    applyCompareSplit();
 
-  if (isSideBySideCompareActive()) {
-    scheduleCompareDifferenceAnalysis();
-  }
-});
+    if (isDifferenceAnalysisActive()) {
+      scheduleCompareDifferenceAnalysis();
+    }
+  });
+}
 
 window.addEventListener('message', (event) => {
   const message = event.data;
@@ -199,16 +222,7 @@ window.addEventListener('message', (event) => {
       break;
     case 'set-compare-image':
       if (typeof message.source === 'string') {
-        if (message.mode === 'side-by-side') {
-          enableSideBySideOnNextComparePick = true;
-          compareViewMode = 'side-by-side';
-        } else if (message.mode === 'split') {
-          enableSideBySideOnNextComparePick = false;
-          compareViewMode = 'split';
-        }
-
-        setComparisonImage(message.source, typeof message.label === 'string' ? message.label : 'Comparison image');
-        updateView();
+        setComparisonImage(message);
       }
       break;
     case 'clear-compare-image':
@@ -238,13 +252,6 @@ window.addEventListener('message', (event) => {
           pipetteColorFormatSelect.value = message.settings.pipetteColorFormat;
         }
 
-        if (pipetteMode) {
-          refreshPipetteImageBuffer();
-        }
-
-        if (isSideBySideCompareActive()) {
-          scheduleCompareDifferenceAnalysis();
-        }
       }
       break;
     case 'image-edit-failed':
@@ -274,12 +281,11 @@ syncOverviewMapSource();
 if (imageTransformOperations.length > 0) {
   void applyImageTransformToPreview();
 }
-if (hasComparisonImage()) {
-  setCompareEnabled(true);
+if (layoutElement?.dataset.comparison) {
+  setComparisonImage(JSON.parse(layoutElement.dataset.comparison));
 } else {
   updateCompareControlsUi();
 }
-clearCompareDifferenceOverlay(true);
 if (compareSlider) {
   compareSlider.value = String(compareSplitPercent);
 }
@@ -299,16 +305,11 @@ if (galleryNavigationEnabled && image) {
 }
 
 if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
-  refreshPipetteImageBuffer();
   scheduleInitialViewModeDecision();
 }
 
 preview?.addEventListener('scroll', () => {
-  if (isSideBySideCompareActive()) {
-    clipSideBySideImages();
-    renderCompareDifferenceOverlay();
-  }
-
+  updateCompareAfterScroll();
   requestOverviewMapViewportUpdate();
   requestPipetteLoupeUpdate();
   renderCropSelectionBox();
@@ -360,10 +361,8 @@ window.addEventListener('resize', () => {
   if (fitMode) {
     updateView();
   } else {
+    applyCompareSplit();
     requestOverviewMapViewportUpdate();
     renderCropSelectionBox();
-  }
-  if (!fitMode && isSideBySideCompareActive()) {
-    applyCompareSplit();
   }
 });

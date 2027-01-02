@@ -13,6 +13,7 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Overview minimap with current viewport rectangle and click/drag recentering
 - Before/after comparison mode with an interactive split divider
 - Side-by-side comparison mode with visual difference detection overlays
+- Difference mode showing only what changed between two images
 - Advanced ICO support with internal variant gallery when available
 - Automatic refresh of Image Details when the source image file changes
 - Automatic refresh of folder galleries when images are added, modified, renamed or removed
@@ -107,6 +108,8 @@ Webview shortcuts:
 - Double-click: switch between fit mode and 100% on the clicked point
 - Middle mouse button: move the image
 - Left/Right arrows: previous/next image of the gallery, also selected in the gallery
+- N and P: next and previous difference while comparing
+- X (held): exchange the compared images
 - Delete (Cmd + Backspace on macOS), or the trash button in the toolbar: move the displayed image to the trash and show the next one
 
 ## Detailed features
@@ -172,14 +175,16 @@ In the results:
 ### Before/after comparison
 
 - Pick a comparison image from the toolbar or dedicated command
-- Interactive split slider
-- Vertical/horizontal split orientation
-- Dedicated side-by-side mode in the toolbar, with synchronized zoom and panning
-- Automatic difference region detection with visual bounding boxes
-- Difference navigation controls (previous/next, one region at a time)
-- Difference overlay target control (left image, right image, both)
-- Optional auto-center on selected difference
-- Safety check: comparison requires matching width and height
+- The name, dimensions and file size of each image are displayed above it. The opened image is always on the left, or on top
+- Interactive split slider, vertical or horizontal
+- Side-by-side mode, with synchronized zoom and panning
+- Difference mode: identical pixels are black, and the changes stand out. The sensitivity also sets their brightness
+- Automatic detection of the changed regions in the side-by-side and difference modes, even between images of different sizes with the same proportions. The noise added by compression or resizing is ignored
+- Difference navigation (previous/next, or all at once), on the left image, the right one, or both
+- Optional zoom on each selected difference
+- Swap button to display the other image as the main one, the one that is edited
+- Hold X to exchange the images temporarily: the changes blink in place. In difference mode, it shows the main image
+- The comparison stays open after a rotation, a mirror, a crop, or a change made by another program
 
 ### ICO handling
 
@@ -332,6 +337,7 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Mini-carte (overview) avec rectangle de viewport et recentrage par clic/glisser
 - Mode comparaison avant/après avec séparateur interactif
 - Mode comparaison côte à côte avec détection visuelle des différences
+- Mode différence n'affichant que ce qui a changé entre deux images
 - Support ICO avancé: galerie des variantes internes quand disponibles
 - Rafraîchissement automatique d'Image Details lors de la modification du fichier image
 - Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
@@ -426,6 +432,8 @@ Raccourcis dans le webview:
 - Double-clic: bascule entre le mode Fit et 100% sur le point cliqué
 - Bouton central de la souris: déplacer l'image
 - Flèches gauche/droite: image précédente/suivante de la galerie, aussi sélectionnée dans la galerie
+- N et P: différence suivante et précédente pendant une comparaison
+- X (maintenu): échanger les images comparées
 - Suppr (Cmd + Retour arrière sur macOS), ou le bouton corbeille de la toolbar: mettre l'image affichée à la corbeille et passer à la suivante
 
 ## Fonctionnalités détaillées
@@ -491,14 +499,16 @@ Dans les résultats:
 ### Comparaison avant/après
 
 - Sélection d'une image de comparaison depuis la toolbar ou la commande dédiée
-- Slider de séparation interactif
-- Orientation verticale ou horizontale
-- Mode côte à côte dédié dans la toolbar, avec zoom et déplacement synchronisés
-- Détection automatique des zones de différences avec encadrement visuel
-- Navigation des différences (précédente/suivante, une zone à la fois)
-- Cible d'affichage des différences (image gauche, image droite, les deux)
-- Option d'auto-centrage sur la différence sélectionnée
-- Vérification de sécurité: dimensions identiques requises entre image principale et image de comparaison
+- Nom, dimensions et poids de chaque image affichés au-dessus d'elle. L'image ouverte est toujours à gauche, ou en haut
+- Séparation réglable, verticale ou horizontale
+- Mode côte à côte, avec zoom et déplacement synchronisés
+- Mode différence: les pixels identiques sont noirs et les changements ressortent. La sensibilité règle aussi leur luminosité
+- Détection automatique des zones modifiées dans les modes côte à côte et différence, même entre des images de tailles différentes si leurs proportions sont identiques. Le bruit ajouté par la compression ou le redimensionnement est ignoré
+- Navigation entre les différences (précédente/suivante, ou toutes à la fois), sur l'image de gauche, celle de droite, ou les deux
+- Zoom optionnel sur chaque différence sélectionnée
+- Bouton d'échange pour afficher l'autre image comme image principale, celle qui est modifiée
+- Maintenir X pour échanger les images temporairement: les changements clignotent sur place. En mode différence, l'image principale est affichée
+- La comparaison reste ouverte après une rotation, un miroir, un recadrage, ou une modification faite par un autre programme
 
 ### Gestion ICO
 
@@ -605,7 +615,7 @@ npx @vscode/vsce login pierre-luc-guegan
 
 ```powershell
 # PowerShell
-$version = "1.24.0"
+$version = "1.25.0"
 npm run package -- all
 npx @vscode/vsce publish --skip-duplicate --packagePath (Get-Item "image-inspector-*-$version.vsix").Name
 ```

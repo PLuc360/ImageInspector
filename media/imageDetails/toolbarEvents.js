@@ -122,121 +122,58 @@ bindClickAction(infoToggleButton, () => {
   setInfoOverlayVisible(isCurrentlyHidden);
 });
 
-bindClickAction(compareToolButton, () => {
-  if (!hasComparisonImage()) {
-    enableSideBySideOnNextComparePick = false;
-    vscode?.postMessage({ type: 'pick-compare-image' });
-    return;
-  }
+for (const [mode, button] of Object.entries(compareModeButtons)) {
+  bindClickAction(button, () => {
+    if (!hasComparisonImage()) {
+      vscode?.postMessage({ type: 'pick-compare-image', mode });
+      return;
+    }
 
-  if (isSideBySideCompareActive()) {
-    setCompareViewMode('split');
-    return;
-  }
+    if (isCompareModeActive(mode)) {
+      vscode?.postMessage({ type: 'clear-compare-image' });
+      clearComparisonImage();
+      return;
+    }
 
-  vscode?.postMessage({ type: 'clear-compare-image' });
-  clearComparisonImage();
-});
+    setCompareViewMode(mode);
+    saveCompareView();
+  });
+}
 
-bindClickAction(comparePickButton, () => {
-  enableSideBySideOnNextComparePick = false;
-  vscode?.postMessage({ type: 'pick-compare-image' });
-});
+bindClickAction(comparePickButton, () => vscode?.postMessage({ type: 'pick-compare-image' }));
 
-bindClickAction(compareSideBySideButton, () => {
-  if (!hasComparisonImage()) {
-    enableSideBySideOnNextComparePick = true;
-    vscode?.postMessage({ type: 'pick-compare-image' });
-    return;
-  }
-
-  if (isSideBySideCompareActive()) {
-    vscode?.postMessage({ type: 'clear-compare-image' });
-    clearComparisonImage();
-    return;
-  }
-
-  setCompareViewMode('side-by-side');
-});
+bindClickAction(compareSwapButton, () => vscode?.postMessage({ type: 'swap-compare-images' }));
 
 bindClickAction(compareOrientationButton, () => {
-  if (isSideBySideCompareActive()) {
-    return;
-  }
-
   compareOrientation = compareOrientation === 'vertical' ? 'horizontal' : 'vertical';
   updateCompareControlsUi();
   applyCompareSplit();
+  saveCompareView();
 });
 
-bindClickAction(compareDiffPrevButton, () => {
-  if (!isSideBySideCompareActive() || compareDiffRegions.length === 0 || compareDiffCurrentIndex <= 0) {
-    return;
-  }
+bindClickAction(compareDiffPrevButton, () => selectNextDifference(-1));
 
-  compareDiffCurrentIndex -= 1;
-  renderCompareDifferenceOverlay();
-  centerPreviewOnActiveDifferenceIfEnabled();
-});
-
-bindClickAction(compareDiffNextButton, () => {
-  if (!isSideBySideCompareActive() || compareDiffRegions.length === 0 || compareDiffCurrentIndex >= compareDiffRegions.length - 1) {
-    return;
-  }
-
-  compareDiffCurrentIndex += 1;
-  renderCompareDifferenceOverlay();
-  centerPreviewOnActiveDifferenceIfEnabled();
-});
+bindClickAction(compareDiffNextButton, () => selectNextDifference(1));
 
 bindClickAction(compareDiffTargetButton, () => {
-  if (!isSideBySideCompareActive()) {
-    return;
-  }
-
-  if (compareDiffOverlayTarget === 'left') {
-    compareDiffOverlayTarget = 'right';
-  } else if (compareDiffOverlayTarget === 'right') {
-    compareDiffOverlayTarget = 'both';
-  } else {
-    compareDiffOverlayTarget = 'left';
-  }
-
+  compareDiffOverlayTarget = { left: 'right', right: 'both', both: 'left' }[compareDiffOverlayTarget];
   renderCompareDifferenceOverlay();
-  centerPreviewOnActiveDifferenceIfEnabled();
 });
 
 bindClickAction(compareDiffAllButton, () => {
-  if (!isSideBySideCompareActive() || compareDiffRegions.length === 0) {
-    return;
-  }
-
   compareDiffShowAllEnabled = !compareDiffShowAllEnabled;
   renderCompareDifferenceOverlay();
-
-  if (compareDiffAutoCenterEnabled) {
-    centerPreviewOnActiveDifferenceIfEnabled();
-  }
 });
 
-bindClickAction(compareDiffAutoCenterButton, () => {
-  if (!isSideBySideCompareActive() || compareDiffRegions.length === 0) {
-    return;
-  }
-
-  compareDiffAutoCenterEnabled = !compareDiffAutoCenterEnabled;
+bindClickAction(compareDiffZoomButton, () => {
+  compareDiffZoomEnabled = !compareDiffZoomEnabled;
   updateCompareDiffNavigationUi();
-
-  if (compareDiffAutoCenterEnabled) {
-    centerPreviewOnActiveDifferenceIfEnabled();
+  if (compareDiffZoomEnabled) {
+    zoomToActiveDifference();
   }
 });
 
 compareSlider?.addEventListener('input', () => {
-  if (isSideBySideCompareActive()) {
-    return;
-  }
-
   const nextValue = Number.parseFloat(compareSlider.value);
   if (!Number.isFinite(nextValue)) {
     return;
@@ -259,13 +196,15 @@ compareDiffSensitivitySlider?.addEventListener('input', () => {
     // Ignore storage errors.
   }
 
-  if (isSideBySideCompareActive()) {
+  if (isDifferenceAnalysisActive()) {
+    // Updates the brightness of the differences at once.
+    applyCompareSplit();
     scheduleCompareDifferenceAnalysis(COMPARE_DIFF_SLIDER_DELAY_MS);
   }
 });
 
 compareDivider?.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || !compareEnabled || !hasComparisonImage() || isSideBySideCompareActive()) {
+  if (event.button !== 0 || !isCompareModeActive('split')) {
     return;
   }
 
@@ -304,7 +243,7 @@ compareDivider?.addEventListener('pointercancel', (event) => {
 });
 
 compareDivider?.addEventListener('dblclick', (event) => {
-  if (!compareEnabled || !hasComparisonImage() || isSideBySideCompareActive()) {
+  if (!isCompareModeActive('split')) {
     return;
   }
 

@@ -9,8 +9,7 @@
  */
 function getCropImageData() {
   if (!cropImageData && image && image.naturalWidth > 0 && image.naturalHeight > 0) {
-    refreshPipetteImageBuffer();
-    cropImageData = ensurePipetteBufferContext()?.getImageData(0, 0, image.naturalWidth, image.naturalHeight) ?? null;
+    cropImageData = getReadableCanvas(image)?.getContext('2d')?.getImageData(0, 0, image.naturalWidth, image.naturalHeight) ?? null;
   }
 
   return cropImageData;

@@ -75,7 +75,7 @@ function createPanel() {
 function activateExtension(storageDirectory) {
   const state = {
     commands: {}, provider: undefined, galleryPanel: undefined, settings: {}, deletions: [], trashAvailable: true, warningAnswer: undefined,
-    fileWatchers: new Set(), openedPanels: [], clipboard: '', newName: undefined, warnings: []
+    fileWatchers: new Set(), openedPanels: [], clipboard: '', newName: undefined, pickedPath: undefined, warnings: []
   };
   const vscode = {
     Uri,
@@ -109,6 +109,7 @@ function activateExtension(storageDirectory) {
       showErrorMessage: async () => undefined,
       showInformationMessage: async () => undefined,
       setStatusBarMessage: () => disposable,
+      showOpenDialog: async () => (state.pickedPath ? [Uri.file(state.pickedPath)] : undefined),
       showInputBox: async ({ validateInput }) => (await validateInput(state.newName) ? undefined : state.newName)
     },
     env: {
