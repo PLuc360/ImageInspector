@@ -2,6 +2,7 @@
  * Extension settings and color resolution.
  */
 import * as vscode from 'vscode';
+import { ALL_SUBFOLDER_LEVELS } from './imageFiles';
 
 export type PipetteColorFormat = 'hex' | 'rgb' | 'hsl';
 
@@ -20,6 +21,8 @@ export interface ImageInspectorSettings {
   themeAccentRgb: string;
   previewBackgroundRgb: string;
   saveEditsToOriginalFile: boolean;
+  /** Subfolder levels displayed by the galleries whose depth was never changed. */
+  gallerySubfolderDepth: number;
   autoCropSensitivity: number;
   pipetteColorFormat: PipetteColorFormat;
   pipetteLoupeDiameter: number;
@@ -48,6 +51,7 @@ export function getImageInspectorSettings(): ImageInspectorSettings {
     themeAccentRgb: resolveThemeAccentRgb(themeAccentColor),
     previewBackgroundRgb: resolvePreviewBackgroundRgb(imageDetailsBackgroundColor),
     saveEditsToOriginalFile: imageInspectorConfig.get<boolean>('saveEditsToOriginalFile', true),
+    gallerySubfolderDepth: normalizeSubfolderDepth(imageInspectorConfig.get<number>('gallerySubfolderDepth', 1)),
     autoCropSensitivity: clampInteger(imageInspectorConfig.get<number>('autoCropSensitivity', 12), 0, 64),
     pipetteColorFormat: isPipetteColorFormat(pipetteColorFormat) ? pipetteColorFormat : 'hex',
     pipetteLoupeDiameter: clampInteger(imageInspectorConfig.get<number>('pipetteLoupeDiameter', 96), 48, 256),
@@ -67,6 +71,17 @@ export function getImageInspectorSettings(): ImageInspectorSettings {
       100
     )
   };
+}
+
+/**
+ * Checks a number of subfolder levels received from the settings or from a webview.
+ *
+ * @param value Candidate value.
+ * @returns Valid number of levels, or `ALL_SUBFOLDER_LEVELS`.
+ */
+export function normalizeSubfolderDepth(value: unknown): number {
+  const depth = Math.trunc(Number(value));
+  return Number.isFinite(depth) ? Math.max(ALL_SUBFOLDER_LEVELS, depth) : 0;
 }
 
 /**

@@ -64,22 +64,37 @@ export async function getFileVersionInfo(filePath: string): Promise<FileVersionI
   };
 }
 
+/** Subfolder depth including every level. */
+export const ALL_SUBFOLDER_LEVELS = -1;
+
+/**
+ * Indicates whether a folder is close enough to the gallery folder to be displayed.
+ *
+ * @param level Number of folders between both, 0 for the gallery folder itself.
+ * @param subfolderDepth Number of displayed levels, or `ALL_SUBFOLDER_LEVELS`.
+ * @returns True when its images are displayed.
+ */
+export function isWithinDepth(level: number, subfolderDepth: number): boolean {
+  return subfolderDepth === ALL_SUBFOLDER_LEVELS || level <= subfolderDepth;
+}
+
 /**
  * Scans a folder for supported image files.
  *
  * @param folderPath Absolute path to the folder.
- * @param includeSubfolders Whether to also return the images of the subfolders.
+ * @param subfolderDepth Number of subfolder levels to read as well, or `ALL_SUBFOLDER_LEVELS`.
  * @returns Unsorted list of absolute image file paths.
  */
-export async function scanFolderImages(folderPath: string, includeSubfolders = false): Promise<string[]> {
+export async function scanFolderImages(folderPath: string, subfolderDepth: number): Promise<string[]> {
   const imagePaths: string[] = [];
-  const pendingFolders = [folderPath];
-  for (let folder = pendingFolders.pop(); folder !== undefined; folder = pendingFolders.pop()) {
+  const pendingFolders = [{ folder: folderPath, level: 0 }];
+  for (let next = pendingFolders.pop(); next; next = pendingFolders.pop()) {
+    const { folder, level } = next;
     let entries;
     try {
       entries = await fs.readdir(folder, { withFileTypes: true });
     } catch (error) {
-      if (folder === folderPath) {
+      if (level === 0) {
         throw error;
       }
       // Ignore a subfolder that is protected, or was just removed.
@@ -89,8 +104,8 @@ export async function scanFolderImages(folderPath: string, includeSubfolders = f
     for (const entry of entries) {
       if (entry.isFile() && isSupportedImage(entry.name)) {
         imagePaths.push(path.join(folder, entry.name));
-      } else if (includeSubfolders && entry.isDirectory() && !isIgnoredFolder(entry.name)) {
-        pendingFolders.push(path.join(folder, entry.name));
+      } else if (entry.isDirectory() && isWithinDepth(level + 1, subfolderDepth) && !isIgnoredFolder(entry.name)) {
+        pendingFolders.push({ folder: path.join(folder, entry.name), level: level + 1 });
       }
     }
   }

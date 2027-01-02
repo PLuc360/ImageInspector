@@ -1141,10 +1141,15 @@ test('the keyboard reaches the images of a large gallery that are not rendered',
 });
 
 test('images are sorted by dimensions, and by folder when subfolders are displayed', options, () => {
-  const sort = async ({ sleep, post, names, image, search }) => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, names, image, search }) => {
     const images = [['c.png', 30, ''], ['b.png', 10, 'icons'], ['a.png', 20, 'art']]
       .map(([name, width, folder]) => ({ ...image(name, width), filePath: `/g/${folder}/${name}`, folder }));
-    post({ type: 'gallery-data', images, revision: 0 });
+    const readFolders = () => [...document.querySelectorAll('.gallery-folder')]
+      .filter((element) => element.offsetHeight > 0).map((element) => element.textContent);
+    post({ type: 'gallery-data', images: images.slice(0, 1), revision: 0 });
+    await sleep(200);
+    const single = [readFolders().length, document.querySelectorAll('#sort-select [value="folder"]').length];
+    post({ type: 'update-image-list', removedPaths: [], added: [1, 2].map((index) => ({ index, image: images[index] })), revision: 1 });
     await sleep(200);
     const select = document.getElementById('sort-select');
     const orders = [...select.options].map(({ value }) => value).filter((value) => ['dimensions', 'folder'].includes(value)).map((value) => {
@@ -1152,13 +1157,13 @@ test('images are sorted by dimensions, and by folder when subfolders are display
       select.dispatchEvent(new Event('change'));
       return [value, names().join()];
     });
-    const folders = [...document.querySelectorAll('.gallery-folder')].map((element) => element.textContent);
+    const folders = readFolders();
     search('folder:icon');
-    return { orders, folders, found: names() };
-  };
-  assert.deepEqual(runInPage(galleryHtml, sort), { orders: [['dimensions', 'b.png,a.png,c.png']], folders: [], found: ['b.png'] });
-  assert.deepEqual(runInPage(galleryHtml.replace('data-include-subfolders="false"', 'data-include-subfolders="true"'), sort), {
-    orders: [['dimensions', 'b.png,a.png,c.png'], ['folder', 'c.png,a.png,b.png']], folders: ['', 'art', 'icons'], found: ['b.png']
+    return { single, orders, folders, found: names() };
+  });
+  assert.deepEqual(result, {
+    single: [0, 0], orders: [['dimensions', 'b.png,a.png,c.png'], ['folder', 'c.png,a.png,b.png']],
+    folders: ['', 'art', 'icons'], found: ['b.png']
   });
 });
 
@@ -1186,13 +1191,17 @@ test('the thumbnail size is changed with the slider, keeping the images in view'
   }
 });
 
-test('the subfolders button asks for another list of images', options, () => {
-  const result = runInPage(galleryHtml, async () => {
-    const button = document.getElementById('subfolders-toggle-button');
-    button.click();
-    return [button.getAttribute('aria-pressed'), sentMessages.find(({ type }) => type === 'set-include-subfolders').value];
-  });
-  assert.deepEqual(result, ['false', true]);
+test('the subfolder depth is chosen in the toolbar', options, () => {
+  const read = async ({ sleep }) => {
+    await sleep(100);
+    const select = document.getElementById('subfolder-depth');
+    const initial = [select.value, select.selectedOptions[0].textContent, select.options.length];
+    select.value = '-1';
+    select.dispatchEvent(new Event('change'));
+    return [...initial, sentMessages.find(({ type }) => type === 'set-subfolder-depth').value];
+  };
+  assert.deepEqual(runInPage(galleryHtml, read), ['1', '1 level', 7, -1]);
+  assert.deepEqual(runInPage(galleryHtml.replace('data-subfolder-depth="1"', 'data-subfolder-depth="8"'), read), ['8', '8 levels', 8, -1]);
 });
 
 test('structured searches follow metadata updates', options, () => {

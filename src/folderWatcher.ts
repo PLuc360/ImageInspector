@@ -4,13 +4,13 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { isIgnoredFolder, isSupportedImage } from './imageFiles';
+import { isIgnoredFolder, isSupportedImage, isWithinDepth } from './imageFiles';
 
 export interface FolderWatchOptions {
   /** Quiet time to wait for before reporting changes. */
   delayMs: number;
-  /** Whether the images of the subfolders are watched as well. */
-  includeSubfolders: boolean;
+  /** Number of subfolder levels watched as well, or `ALL_SUBFOLDER_LEVELS`. */
+  subfolderDepth: number;
   /** @returns Whether a removed folder held displayed images. */
   hasImagesIn(folderPath: string): boolean;
 }
@@ -25,11 +25,11 @@ export interface FolderWatchOptions {
  */
 export function watchFolderImages(
   folderPath: string,
-  { delayMs, includeSubfolders, hasImagesIn }: FolderWatchOptions,
+  { delayMs, subfolderDepth, hasImagesIn }: FolderWatchOptions,
   onChange: (changedPaths: string[]) => void
 ): vscode.Disposable {
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(folderPath), includeSubfolders ? '**/*' : '*')
+    new vscode.RelativePattern(vscode.Uri.file(folderPath), subfolderDepth === 0 ? '*' : '**/*')
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changedPaths = new Set<string>();
@@ -65,12 +65,16 @@ export function watchFolderImages(
     changedPath: string,
     isChangedFolder?: (folderPath: string) => boolean | Promise<boolean>
   ): Promise<void> => {
-    const parentFolders = path.relative(folderPath, path.dirname(changedPath)).split(path.sep);
-    if (parentFolders.some(isIgnoredFolder)) {
+    const parentFolders = path.relative(folderPath, path.dirname(changedPath)).split(path.sep).filter(Boolean);
+    const level = parentFolders.length;
+    if (!isWithinDepth(level, subfolderDepth) || parentFolders.some(isIgnoredFolder)) {
       return;
     }
 
-    if (isSupportedImage(changedPath) || (includeSubfolders && await isChangedFolder?.(changedPath))) {
+    if (
+      isSupportedImage(changedPath)
+      || (isWithinDepth(level + 1, subfolderDepth) && await isChangedFolder?.(changedPath))
+    ) {
       scheduleChange(changedPath);
     }
   };

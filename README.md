@@ -18,7 +18,7 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Automatic refresh of Image Details when the source image file changes
 - Automatic refresh of folder galleries when images are added, modified, renamed or removed
 - User customization options (toolbar position, accent color, loupe settings)
-- Gallery view for browsing images in a folder, and its subfolders if needed
+- Gallery view for browsing images in a folder and its subfolders, with an adjustable depth
 - Search for identical or similar images in a folder, with cleanup of the copies
 
 ## Supported formats
@@ -136,7 +136,7 @@ Gallery shortcuts:
 
 ### Gallery
 
-- Subfolders button: also display the images of the subfolders, each with its folder. The choice is remembered for each folder. Hidden folders and `node_modules` are ignored
+- Images of the subfolders, each displayed with its folder. The Subfolders list of the toolbar sets how many levels are included: none, 1 to 5, or all. The choice is remembered for each folder, and new galleries start with 1 level (`imageInspector.gallerySubfolderDepth`). Hidden folders and `node_modules` are ignored
 - Sort by name, type, size, dimensions or date, and by folder when subfolders are displayed
 - Search by name, or with filters such as `type:png`, `width>1000`, `size<50000` (in bytes) or `folder:icons`
 - Thumbnail size slider
@@ -223,6 +223,9 @@ Available user settings:
   - Type: boolean
   - Default: true
   - When enabled, rotate/mirror actions overwrite the original file on disk
+- imageInspector.gallerySubfolderDepth
+  - Number of subfolder levels displayed in a new gallery: 0 for none, -1 for all
+  - Default: 1
 - imageInspector.pipetteColorFormat
   - Values: hex, rgb, hsl
   - Default: hex
@@ -359,7 +362,7 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Rafraîchissement automatique d'Image Details lors de la modification du fichier image
 - Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
 - Paramètres de personnalisation (position toolbar, couleur d'accent, réglages de loupe)
-- Galerie de navigation pour les images d'un dossier, et de ses sous-dossiers si besoin
+- Galerie de navigation pour les images d'un dossier, et de ses sous-dossiers, avec une profondeur réglable
 - Recherche des images identiques ou similaires d'un dossier, avec nettoyage des copies
 
 ## Formats supportés
@@ -477,7 +480,7 @@ Raccourcis de la galerie:
 
 ### Galerie
 
-- Bouton des sous-dossiers: afficher aussi les images des sous-dossiers, avec leur dossier. Le choix est mémorisé pour chaque dossier. Les dossiers cachés et `node_modules` sont ignorés
+- Images des sous-dossiers, affichées avec leur dossier. La liste « Subfolders » de la toolbar règle le nombre de niveaux inclus: aucun, 1 à 5, ou tous. Le choix est mémorisé pour chaque dossier, et les nouvelles galeries commencent avec 1 niveau (`imageInspector.gallerySubfolderDepth`). Les dossiers cachés et `node_modules` sont ignorés
 - Tri par nom, type, poids, dimensions ou date, et par dossier quand les sous-dossiers sont affichés
 - Recherche par nom, ou avec des filtres comme `type:png`, `width>1000`, `size<50000` (en octets) ou `folder:icons`
 - Curseur de taille des miniatures
@@ -564,6 +567,9 @@ Paramètres utilisateur disponibles:
   - Type: booléen
   - Défaut: true
   - Quand activé, les actions rotation/miroir écrasent le fichier original sur disque
+- imageInspector.gallerySubfolderDepth
+  - Nombre de niveaux de sous-dossiers affichés dans une nouvelle galerie: 0 pour aucun, -1 pour tous
+  - Défaut: 1
 - imageInspector.pipetteColorFormat
   - Valeurs: hex, rgb, hsl
   - Défaut: hex

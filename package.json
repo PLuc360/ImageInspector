@@ -107,6 +107,13 @@
           "default": true,
           "description": "When enabled, rotation actions in Image Details overwrite the original image file on disk."
         },
+        "imageInspector.gallerySubfolderDepth": {
+          "type": "integer",
+          "default": 1,
+          "minimum": -1,
+          "maximum": 20,
+          "description": "Number of subfolder levels displayed in a new gallery: 0 for none, -1 for all. Each gallery then remembers the level chosen in its toolbar."
+        },
         "imageInspector.pipetteColorFormat": {
           "type": "string",
           "enum": [

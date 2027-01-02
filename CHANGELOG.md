@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The name, dimensions and file size of each compared image are displayed above it.
 - A button swaps the two compared images. Holding X does it temporarily, to see the changes blink in place.
 - The N and P keys move to the next and previous difference.
-- The gallery can display the images of the subfolders, with the new button of its toolbar. The choice is remembered for each folder.
+- The gallery also displays the images of the subfolders. A list in its toolbar sets how many levels are included, from none to all, and the choice is remembered for each folder. New galleries start with one level, which the `imageInspector.gallerySubfolderDepth` setting can change.
 - The gallery can be used with the keyboard: arrows, Page Up/Down, Home and End move the selection, Shift extends it, Enter opens the image, Ctrl/Cmd + A selects everything, Escape clears the selection and F2 renames.
 - The gallery can be sorted by dimensions.
 - A slider in the gallery toolbar sets the thumbnail size.

@@ -21,11 +21,12 @@ import {
   type FileVersionInfo,
   getFileVersionInfo,
   getImageLoadErrorMessage,
+  isWithinDepth,
   scanFolderImages,
   sortByFileName
 } from './imageFiles';
 import { getWebviewImageSource } from './imageSources';
-import { getImageInspectorSettings, type ImageInspectorSettings } from './settings';
+import { getImageInspectorSettings, type ImageInspectorSettings, normalizeSubfolderDepth } from './settings';
 import { getSharp } from './sharpLoader';
 import {
   buildErrorWebview,
@@ -35,8 +36,8 @@ import {
 } from './webview';
 
 const NEW_IMAGES_BATCH_SIZE = 48;
-/** Folders whose gallery also displays the subfolders, in the global state. */
-const SUBFOLDER_GALLERIES_KEY = 'galleriesWithSubfolders';
+/** Subfolder depth chosen for each gallery folder, in the global state. */
+const SUBFOLDER_DEPTHS_KEY = 'gallerySubfolderDepths';
 /** Kept short: an image added while still being written is reloaded by its next change. */
 const FOLDER_CHANGE_DELAY_MS = 50;
 
@@ -55,7 +56,8 @@ export class ImageFolderGalleryPanel {
   private readonly folderUri: vscode.Uri;
   private readonly context: vscode.ExtensionContext;
   private readonly extensionUri: vscode.Uri;
-  private includeSubfolders: boolean;
+  /** Number of displayed subfolder levels, or `ALL_SUBFOLDER_LEVELS`. */
+  private subfolderDepth: number;
   private folderWatcher: vscode.Disposable | undefined;
   private readonly imageFiles: GalleryImageMeta[];
   private readonly panelDisposables: vscode.Disposable[] = [];
@@ -198,7 +200,10 @@ export class ImageFolderGalleryPanel {
    */
   private coversFile(filePath: string): boolean {
     const folder = this.getRelativeFolder(filePath);
-    return folder === '' || (this.includeSubfolders && folder !== '..' && !folder.startsWith('../') && !path.isAbsolute(folder));
+    if (folder === '..' || folder.startsWith('../') || path.isAbsolute(folder)) {
+      return false;
+    }
+    return isWithinDepth(folder === '' ? 0 : folder.split('/').length, this.subfolderDepth);
   }
 
   /**
@@ -218,22 +223,22 @@ export class ImageFolderGalleryPanel {
     this.folderWatcher?.dispose();
     this.folderWatcher = watchFolderImages(this.folderUri.fsPath, {
       delayMs: FOLDER_CHANGE_DELAY_MS,
-      includeSubfolders: this.includeSubfolders,
+      subfolderDepth: this.subfolderDepth,
       hasImagesIn: (folderPath) => this.imageFiles.some((image) => image.filePath.startsWith(folderPath + path.sep))
     }, (changedPaths) => this.scheduleFolderSync(changedPaths));
   }
 
   /**
-   * Shows or hides the images of the subfolders, and remembers the choice for this folder.
+   * Changes the number of displayed subfolder levels, and remembers it for this folder.
    *
-   * @param includeSubfolders Whether to display the subfolders.
+   * @param subfolderDepth Number of levels, or `ALL_SUBFOLDER_LEVELS`.
    */
-  private async setIncludeSubfolders(includeSubfolders: boolean): Promise<void> {
-    if (includeSubfolders === this.includeSubfolders) {
+  private async setSubfolderDepth(subfolderDepth: number): Promise<void> {
+    if (subfolderDepth === this.subfolderDepth) {
       return;
     }
 
-    this.includeSubfolders = includeSubfolders;
+    this.subfolderDepth = subfolderDepth;
     this.watchFolder();
     this.folderTask = this.folderTask
       .catch(() => {
@@ -244,13 +249,10 @@ export class ImageFolderGalleryPanel {
         void vscode.window.showErrorMessage(getImageLoadErrorMessage(this.folderUri.fsPath, error));
       });
 
-    const folderPath = this.folderUri.fsPath;
-    const otherFolders = this.context.globalState.get<string[]>(SUBFOLDER_GALLERIES_KEY, [])
-      .filter((candidate) => candidate !== folderPath);
-    await this.context.globalState.update(
-      SUBFOLDER_GALLERIES_KEY,
-      includeSubfolders ? [...otherFolders, folderPath] : otherFolders
-    );
+    await this.context.globalState.update(SUBFOLDER_DEPTHS_KEY, {
+      ...this.context.globalState.get<Record<string, number>>(SUBFOLDER_DEPTHS_KEY, {}),
+      [this.folderUri.fsPath]: subfolderDepth
+    });
   }
 
   /**
@@ -394,7 +396,7 @@ export class ImageFolderGalleryPanel {
    * @param reportedPaths Images reported as added, modified or removed.
    */
   private async syncWithFolder(reportedPaths: readonly string[]): Promise<void> {
-    const imagePaths = await scanFolderImages(this.folderUri.fsPath, this.includeSubfolders);
+    const imagePaths = await scanFolderImages(this.folderUri.fsPath, this.subfolderDepth);
     const existingPaths = new Set(imagePaths);
     const imagesByPath = new Map(this.imageFiles.map((image) => [image.filePath, image]));
     let removedPaths = this.imageFiles.map((image) => image.filePath).filter((filePath) => !existingPaths.has(filePath));
@@ -471,11 +473,11 @@ export class ImageFolderGalleryPanel {
 
   /**
    * Loads the folder images and progressively enriches the gallery metadata. Runs again when the
-   * subfolders are shown or hidden.
+   * subfolder depth changes.
    */
   private async initializeGalleryContent(): Promise<void> {
     const folderPath = this.folderUri.fsPath;
-    const imagePaths = sortByFileName(await scanFolderImages(folderPath, this.includeSubfolders))
+    const imagePaths = sortByFileName(await scanFolderImages(folderPath, this.subfolderDepth))
       .filter((filePath) => !this.pendingDeletions.has(filePath));
 
     if (this.isDisposed) {
@@ -506,7 +508,7 @@ export class ImageFolderGalleryPanel {
       this.extensionUri,
       {
         themeAccentRgb: settings.themeAccentRgb,
-        includeSubfolders: this.includeSubfolders,
+        subfolderDepth: this.subfolderDepth,
         initialProgress: {
           active: pendingImagePaths.length > 0,
           completed: images.length - pendingImagePaths.length,
@@ -708,7 +710,8 @@ export class ImageFolderGalleryPanel {
     this.folderUri = folderUri;
     this.context = context;
     this.extensionUri = context.extensionUri;
-    this.includeSubfolders = context.globalState.get<string[]>(SUBFOLDER_GALLERIES_KEY, []).includes(folderUri.fsPath);
+    this.subfolderDepth = context.globalState.get<Record<string, number>>(SUBFOLDER_DEPTHS_KEY, {})[folderUri.fsPath]
+      ?? getImageInspectorSettings().gallerySubfolderDepth;
     this.imageFiles = [];
     this.duplicatePanel = new DuplicatePanel({
       folderPath: folderUri.fsPath,
@@ -795,8 +798,8 @@ export class ImageFolderGalleryPanel {
           );
           return;
         }
-        if (message.type === 'set-include-subfolders') {
-          void this.setIncludeSubfolders(message.value === true);
+        if (message.type === 'set-subfolder-depth') {
+          void this.setSubfolderDepth(normalizeSubfolderDepth(message.value));
           return;
         }
         // Handle duplicate panel opening from the gallery toolbar.

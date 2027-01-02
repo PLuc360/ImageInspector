@@ -326,7 +326,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       folderPath,
       watcher: watchFolderImages(
         folderPath,
-        { delayMs: FILE_CHANGE_DELAY_MS, includeSubfolders: false, hasImagesIn: () => false },
+        { delayMs: FILE_CHANGE_DELAY_MS, subfolderDepth: 0, hasImagesIn: () => false },
         () => this.refreshModifiedImage(panel)
       )
     });

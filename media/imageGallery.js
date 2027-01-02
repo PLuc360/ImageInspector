@@ -8,19 +8,22 @@
 
   window.vscodeApi = window.vscodeApi || (typeof window.acquireVsCodeApi === 'function' ? window.acquireVsCodeApi() : undefined);
   const galleryId = document.body?.dataset?.galleryId || location.pathname;
-  const includesSubfolders = document.body?.dataset?.includeSubfolders === 'true';
+  /** Number of displayed subfolder levels, -1 for all. */
+  const subfolderDepth = Number(document.body?.dataset?.subfolderDepth ?? 0);
   // Persist the folder path so VS Code can restore this gallery after a restart.
   window.vscodeApi?.setState({ folderPath: galleryId });
   const storageKey = `galleryThumbSize:${galleryId}`;
   const galleryStateKey = `galleryViewState:${galleryId}`;
   window.selectionKey = `gallerySelectedIndexes:${galleryId}`;
   const scrollKey = `galleryScrollY:${galleryId}`;
-  const SORT_KEYS = ['name', 'type', 'size', 'dimensions', 'date', ...(includesSubfolders ? ['folder'] : [])];
+  const SORT_KEYS = ['name', 'type', 'size', 'dimensions', 'date', 'folder'];
   const persistedGalleryState = readPersistedGalleryState();
 
   const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   let galleryImages = [];
   let galleryDataReceived = false;
+  /** Whether some images come from subfolders. */
+  let hasFolders = false;
   /** Revision of the host image list matching `galleryImages`. */
   let galleryRevision = -1;
 
@@ -692,7 +695,7 @@
           <img class="${imageClassName}" src="${initialSrc}" data-src="${thumbSrc}" data-loaded="${loadedState}" alt="${escapeHtml(img.name)}" decoding="async" />
         </div>
         <div class="gallery-label" title="${escapeHtml(img.name)}">${escapeHtml(img.name)}</div>
-        ${includesSubfolders ? `<div class="gallery-folder" title="${escapeHtml(img.folder)}">${escapeHtml(img.folder)}</div>` : ''}
+        <div class="gallery-folder" title="${escapeHtml(img.folder)}">${escapeHtml(img.folder)}</div>
         <div class="gallery-meta">
           <span class="meta-type ${badgeClass}">${escapeHtml(typeLabel)}</span>
           <span class="meta-size badge">${sizeVal}</span>
@@ -1405,6 +1408,7 @@
     const selectedPaths = new Set(selectedIndexes.map((index) => galleryImages[index]?.filePath));
     galleryImages = images;
     galleryRevision = revision;
+    updateFolderDisplay();
     lastNavigationOrderSignature = '';
     syncGalleryLoadingProgressFromImages();
     selectedIndexes = resetSelection || selectedPaths.size === 0
@@ -1412,6 +1416,19 @@
       : images.flatMap((image, index) => (selectedPaths.has(image.filePath) ? [index] : []));
     selectionAnchorIndex = selectedIndexes.length > 0 ? selectedIndexes[selectedIndexes.length - 1] : -1;
     localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+  }
+
+  /**
+   * Shows the folder of each image only when some of them come from subfolders.
+   */
+  function updateFolderDisplay() {
+    const hadFolders = hasFolders;
+    hasFolders = galleryImages.some((image) => image.folder);
+    if (hasFolders !== hadFolders) {
+      document.body.classList.toggle('has-folders', hasFolders);
+      // The height of the rows changes.
+      virtualGalleryState.rowHeight = 0;
+    }
   }
 
   /**
@@ -1786,7 +1803,6 @@
     }
 
     if (virtualGalleryState.enabled) {
-      virtualGalleryState.rowHeight = virtualGalleryState.rowHeight > 0 ? virtualGalleryState.rowHeight : estimateGalleryRowHeight();
       renderVirtualGalleryWindow(true);
     } else {
       reconcileGalleryGrid(grid, images);
@@ -1813,6 +1829,21 @@
   }
 
   /**
+   * Builds the choices of subfolder depth, including the current one.
+   * @returns {string} HTML options.
+   */
+  function buildSubfolderDepthOptions() {
+    const depths = [0, 1, 2, 3, 4, 5];
+    if (subfolderDepth > depths.length - 1) {
+      depths.push(subfolderDepth);
+    }
+    return [...depths, -1].map((depth) => {
+      const label = depth === -1 ? 'All levels' : depth === 0 ? 'None' : `${String(depth)} level${depth === 1 ? '' : 's'}`;
+      return `<option value="${String(depth)}"${depth === subfolderDepth ? ' selected' : ''}>${label}</option>`;
+    }).join('');
+  }
+
+  /**
   * Builds and attaches the gallery menu (sort/filter/search controls).
    */
   function buildGalleryMenu() {
@@ -1827,7 +1858,7 @@
     ).sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true }));
 
     // Keep the current menu when its content is unchanged, so the user can go on typing or filtering.
-    const typesKey = availableTypes.join('|');
+    const typesKey = [hasFolders, ...availableTypes].join('|');
     const oldMenu = header.querySelector('.gallery-menu');
     if (oldMenu instanceof HTMLElement && oldMenu.dataset.types === typesKey) {
       return;
@@ -1862,6 +1893,10 @@
     menu.setAttribute('aria-label', 'Gallery filters and sorting');
     menu.innerHTML = `
       <div class="gallery-menu-group">
+        <label class="gallery-menu-field gallery-menu-field-select">
+          <span class="gallery-menu-label">Subfolders</span>
+          <select id="subfolder-depth" title="Subfolder levels displayed">${buildSubfolderDepthOptions()}</select>
+        </label>
         <label class="gallery-menu-field gallery-menu-field-search">
           <span class="gallery-menu-label">Search</span>
           <input
@@ -1872,7 +1907,7 @@
             placeholder="name:warm type:png width>1000"
             spellcheck="false"
             aria-label="Search images with text or structured filters"
-            title="Examples: warm, type:png, name:warm, width>1000, height<=512${includesSubfolders ? ', folder:icons' : ''}"
+            title="Examples: warm, type:png, name:warm, width>1000, height<=512${hasFolders ? ', folder:icons' : ''}"
           />
         </label>
         <label class="gallery-menu-field gallery-menu-field-select">
@@ -1883,7 +1918,7 @@
             <option value="size">Size</option>
             <option value="dimensions">Dimensions</option>
             <option value="date">Date</option>
-            ${includesSubfolders ? '<option value="folder">Folder</option>' : ''}
+            ${hasFolders || currentSort === 'folder' ? '<option value="folder">Folder</option>' : ''}
           </select>
         </label>
         <label class="gallery-menu-field gallery-menu-field-select">
@@ -1910,6 +1945,7 @@
     `;
     header.appendChild(menu);
 
+    const depthSelect = menu.querySelector('#subfolder-depth');
     const sortSelect = menu.querySelector('#sort-select');
     const sortOrderSelect = menu.querySelector('#sort-order-select');
     const searchInput = menu.querySelector('#gallery-search-input');
@@ -1939,7 +1975,7 @@
     sortOrderSelect.value = currentSortOrder;
     updateTypeFilterSummary();
 
-    [searchInput, sortSelect, sortOrderSelect, typeFilterSummary, typeFilterAllInput, ...typeFilterInputs].forEach((controlElement) => {
+    [depthSelect, searchInput, sortSelect, sortOrderSelect, typeFilterSummary, typeFilterAllInput, ...typeFilterInputs].forEach((controlElement) => {
       if (!(controlElement instanceof HTMLElement)) return;
       controlElement.addEventListener('pointerdown', () => {
         showToolbarClickHalo(controlElement);
@@ -1950,6 +1986,14 @@
       searchInput.focus();
       searchInput.setSelectionRange(searchCaret, searchCaret);
     }
+
+    depthSelect?.addEventListener('change', () => {
+      // The page is loaded again with other images: stored indexes and position would be wrong.
+      localStorage.removeItem(window.selectionKey);
+      localStorage.removeItem(scrollKey);
+      updateGalleryLoadingProgress({ active: true, completed: 0, total: 1, label: 'Reading folders...' });
+      window.vscodeApi?.postMessage({ type: 'set-subfolder-depth', value: Number(depthSelect.value) });
+    });
 
     searchInput.addEventListener('input', (event) => {
       const target = event.target;
@@ -2384,15 +2428,6 @@
       // The arrow keys must move the selection again, instead of the slider.
       thumbSizeSlider.addEventListener('pointerup', () => thumbSizeSlider.blur());
     }
-
-    const subfoldersButton = document.getElementById('subfolders-toggle-button');
-    subfoldersButton?.addEventListener('click', () => {
-      showToolbarClickHalo(subfoldersButton);
-      // The page is loaded again with other images: stored indexes and position would be wrong.
-      localStorage.removeItem(window.selectionKey);
-      localStorage.removeItem(scrollKey);
-      window.vscodeApi?.postMessage({ type: 'set-include-subfolders', value: !includesSubfolders });
-    });
 
     const duplicateToggleButton = document.getElementById('duplicate-search-toggle-button');
     if (duplicateToggleButton instanceof HTMLButtonElement) {

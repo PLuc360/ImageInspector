@@ -216,7 +216,7 @@ test('a permanent deletion requires a confirmation', async (context) => {
   assert.equal(await listNames(), 'd.png,unreadable.png');
 });
 
-test('a gallery can include the subfolders, and remembers it', async () => {
+test('a gallery displays subfolders up to the chosen depth, and remembers it', async () => {
   const folder = path.join(workDirectory, 'tree');
   const icon = path.join(ROOT, 'assets', 'icon.png');
   const add = (...parts) => {
@@ -228,16 +228,32 @@ test('a gallery can include the subfolders, and remembers it', async () => {
   ['b.png', 'sub/a.png', 'sub/deep/c.png', 'node_modules/x.png', '.hidden/y.png'].forEach((name) => add(...name.split('/')));
 
   const treePanel = await extension.openGallery(folder);
+  const setDepth = async (target, value) => {
+    await target.receive({ type: 'set-subfolder-depth', value });
+    await waitFor(() => target.webview.html.includes(`data-subfolder-depth="${String(value)}"`));
+  };
   const list = async () => {
     await treePanel.receive({ type: 'request-gallery-data' });
     return treePanel.posted.at(-1).images.map(({ folder: subfolder, name }) => `${subfolder}/${name}`).join();
   };
-  assert.equal(await list(), '/b.png');
-  assert.match(treePanel.webview.html, /data-include-subfolders="false"/);
+  // One level by default.
+  assert.equal(await list(), 'sub/a.png,/b.png');
+  assert.match(treePanel.webview.html, /data-subfolder-depth="1"/);
+  await waitFor(async () => {
+    await list();
+    return treePanel.posted.at(-1).images.every((image) => image.type !== 'Loading...');
+  });
+  const deepCount = treePanel.posted.length;
+  extension.reportFileChange(path.join(folder, 'sub', 'deep', 'c.png'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(treePanel.posted.length, deepCount);
 
-  await treePanel.receive({ type: 'set-include-subfolders', value: true });
-  await waitFor(async () => await list() === 'sub/a.png,/b.png,sub/deep/c.png');
-  assert.match(treePanel.webview.html, /data-include-subfolders="true"/);
+  await setDepth(treePanel, 0);
+  assert.equal(await list(), '/b.png');
+  await setDepth(treePanel, 2);
+  assert.equal(await list(), 'sub/a.png,/b.png,sub/deep/c.png');
+  await setDepth(treePanel, -1);
+  assert.equal(await list(), 'sub/a.png,/b.png,sub/deep/c.png');
 
   // Images and folders changed outside the extension.
   extension.reportFileChange(add('sub', 'd.png'));
@@ -267,9 +283,8 @@ test('a gallery can include the subfolders, and remembers it', async () => {
   // The choice is kept for the next opening, and the cache of the subfolders when they are hidden.
   treePanel.close();
   const reopened = await extension.openGallery(folder);
-  assert.match(reopened.webview.html, /data-include-subfolders="true"/);
-  await reopened.receive({ type: 'set-include-subfolders', value: false });
-  await waitFor(() => reopened.webview.html.includes('data-include-subfolders="false"'));
+  assert.match(reopened.webview.html, /data-subfolder-depth="-1"/);
+  await setDepth(reopened, 0);
   await reopened.receive({ type: 'request-gallery-data' });
   assert.deepEqual(reopened.posted.at(-1).images.map(({ name }) => name), ['b.png']);
   await new Promise((resolve) => setTimeout(resolve, 400));
