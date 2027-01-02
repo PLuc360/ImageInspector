@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
 const sharp = require('sharp');
+const { encodeBmp } = require('../out/bmpFile.js');
 const { EditHistory } = require('../out/editHistory.js');
 const { activateExtension, waitFor } = require('./fake_vscode.js');
 
@@ -275,6 +276,32 @@ test('an image is renamed without replacing another file or changing its format'
 
   panel.receive({ type: 'copy-image-paths', filePath: newPath });
   assert.equal(extension.clipboard, newPath);
+});
+
+test('BMP files are displayed, described and edited', async () => {
+  const filePath = inWork('image.bmp');
+  fs.writeFileSync(filePath, encodeBmp({ width: 3, height: 2, channels: 3, pixels: Buffer.alloc(18, 200), pixelsPerMeter: 3780 }));
+  const panel = await extension.openImage(filePath);
+  assert.match(panel.webview.html, /<th>Type<\/th><td>BMP<\/td>/);
+  assert.match(panel.webview.html, /<th>DPI<\/th><td>96<\/td>/);
+  assert.match(panel.webview.html, /3 × 2/);
+  await sendAndWaitForRender(panel, { type: 'rotate-image', direction: 'left' });
+  assert.match(panel.webview.html, /2 × 3/);
+  assert.equal(fs.readFileSync(filePath, 'latin1').slice(0, 2), 'BM');
+});
+
+test('the dimensions are those of the image as displayed', async () => {
+  const image = () => sharp({ create: { width: 30, height: 20, channels: 3, background: 'red' } });
+  for (const [format, source] of [['jpeg', /src="file:/], ['webp', /src="data:image\/png/]]) {
+    const filePath = inWork(`rotated.${format}`);
+    await image().withMetadata({ orientation: 6 }).toFormat(format).toFile(filePath);
+    const { html } = (await extension.openImage(filePath)).webview;
+    assert.match(html, /20 × 30/);
+    // Browsers do not rotate WebP images.
+    assert.match(/<img id="preview-image"[^>]*>/.exec(html)[0], source);
+  }
+  await image().webp().toFile(inWork('upright.webp'));
+  assert.match((await extension.openImage(inWork('upright.webp'))).webview.html, /id="preview-image"[^>]* src="file:/);
 });
 
 test('SVG files are rotated as markup', async () => {

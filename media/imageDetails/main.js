@@ -237,6 +237,7 @@ window.addEventListener('message', (event) => {
           message.settings.saveEditsToOriginalFile,
           saveEditsToOriginalFile
         );
+        updateEditButtonsAvailability();
         if (Number.isFinite(message.settings.autoCropSensitivity) && cropSensitivityInput) {
           autoCropColorTolerance = toClampedInteger(message.settings.autoCropSensitivity, 0, 64, autoCropColorTolerance);
           cropSensitivityInput.value = String(autoCropColorTolerance);

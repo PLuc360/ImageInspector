@@ -324,11 +324,11 @@
    */
   function updateRowSelection(row, group) {
     row.querySelectorAll('.duplicate-file').forEach((button, index) => {
-      const { name, path } = group.files[index];
+      const { path } = group.files[index];
       const isSelected = selectedPaths.has(path);
       button.classList.toggle('is-selected', isSelected);
       button.setAttribute('aria-pressed', String(isSelected));
-      button.title = `${isSelected ? 'Deselect' : 'Select'} ${name}`;
+      button.title = `${isSelected ? 'Deselect' : 'Select'} ${getFileLabel(group.files[index])}`;
     });
 
     const count = getSelectedPaths(group).length;
@@ -339,6 +339,15 @@
     deleteButton.title = isFullySelected ? 'Delete every file of this group: no copy will remain' : 'Delete the selected files of this group';
     deleteButton.setAttribute('aria-label', deleteButton.title);
     deleteButton.querySelector('.gallery-delete-button-count').textContent = String(count);
+  }
+
+  /**
+   * Returns the name of a file, after its subfolder if any.
+   * @param {object} file File of a group.
+   * @returns {string} Name, such as "icons/a.png".
+   */
+  function getFileLabel(file) {
+    return file.folder ? `${file.folder}/${file.name}` : file.name;
   }
 
   /**
@@ -415,7 +424,7 @@
       button.className = 'duplicate-file';
       const label = document.createElement('span');
       label.className = 'duplicate-file-name';
-      label.textContent = file.name;
+      label.textContent = getFileLabel(file);
       if (isSimilar) {
         button.append(createThumbnail(file), label, createMeta(createFileBadges(file)));
       } else {

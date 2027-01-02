@@ -199,6 +199,28 @@ test('unsaved rotations and crops only change the preview', options, async () =>
   assert.deepEqual(sizes, [[256, 256], [20, 40], [40, 20]]);
 });
 
+test('edits that the file format cannot store are disabled', options, async () => {
+  const readButtons = () => ['rotate-left', 'mirror-vertical', 'crop-auto'].map((id) => document.getElementById(id))
+    .map(({ disabled, title }) => [disabled, title]);
+  const icoPath = path.join(ROOT, 'test-images', 'sample-generated.ico');
+  const svgPath = path.join(ROOT, 'test-images', 'sample.svg');
+  const open = async (filePath) => runInPage((await extension.openImage(filePath)).webview.html, readButtons);
+  try {
+    extension.settings.saveEditsToOriginalFile = true;
+    assert.deepEqual(await open(icoPath), [
+      [true, 'Rotate left 90°: cannot be saved to an ICO file'],
+      [true, 'Mirror vertically: cannot be saved to an ICO file'],
+      [true, 'Crop image: cannot be saved to an ICO file']
+    ]);
+    assert.deepEqual((await open(svgPath)).map(([disabled]) => disabled), [false, false, true]);
+    assert.deepEqual((await open(imagePath)).map(([disabled]) => disabled), [false, false, false]);
+    extension.settings.saveEditsToOriginalFile = false;
+    assert.deepEqual((await open(icoPath)).map(([disabled]) => disabled), [false, false, false]);
+  } finally {
+    delete extension.settings.saveEditsToOriginalFile;
+  }
+});
+
 test('the crop selection is drawn, kept and applied as expected', options, async () => {
   extension.settings.saveEditsToOriginalFile = true;
   const result = runInPage((await extension.openImage(imagePath)).webview.html, async ({ sleep, post, press }) => {
@@ -1040,6 +1062,137 @@ test('the image displayed in Image Details is selected and revealed', options, (
     ['0000.png', true, false], ['0001.png', true, false], ['2500.png', true, true], ['2500.png', true, true]
   ]);
   assert.ok(result.tiles < 500);
+});
+
+test('the gallery is browsed with the keyboard', options, () => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, press, names, image }) => {
+    post({ type: 'gallery-data', images: Array.from({ length: 200 }, (_, index) => image(`${String(index).padStart(3, '0')}.png`, 50)), revision: 0 });
+    await sleep(300);
+    const selected = () => [...document.querySelectorAll('.gallery-item.is-selected')].map((item) => Number(item.dataset.name.slice(0, 3)));
+    const items = [...document.querySelectorAll('.gallery-item')];
+    const columns = items.findIndex((item) => item.offsetTop !== items[0].offsetTop);
+    const key = (name, init = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+    const isRevealed = () => {
+      const rect = document.querySelector('.gallery-item.is-selected').getBoundingClientRect();
+      return rect.top >= document.querySelector('header').getBoundingClientRect().bottom && rect.bottom <= window.innerHeight;
+    };
+    const steps = [];
+    for (const name of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'ArrowUp', 'End', 'ArrowDown', 'ArrowRight']) {
+      key(name);
+      steps.push(selected().join());
+    }
+    const revealed = [isRevealed()];
+    key('Home');
+    revealed.push(isRevealed(), window.scrollY < 100);
+    key('PageDown');
+    const page = selected()[0];
+    revealed.push(isRevealed());
+
+    key('Home');
+    key('ArrowRight', { shiftKey: true });
+    key('ArrowRight', { shiftKey: true });
+    key('ArrowLeft', { shiftKey: true });
+    const extended = selected();
+    key('Enter');
+    const opened = sentMessages.filter(({ type }) => type === 'open-image').map(({ index }) => index);
+    key('a', { ctrlKey: true });
+    const all = selected().length;
+    key('Escape');
+    const none = selected().length;
+    press(document.getElementById('gallery-search-input'), 'ArrowRight');
+    const typing = selected().length;
+    items[5].click();
+    key('ArrowRight');
+    key('F2');
+    return { steps, columns, revealed, page, extended, opened, all, none, typing, count: names().length,
+      renamed: sentMessages.find(({ type }) => type === 'rename-image').filePaths };
+  });
+  const { columns } = result;
+  assert.ok(columns > 1);
+  assert.deepEqual(result.steps.map(Number), [0, 1, columns + 1, columns, 0, 0, 199, 199, 199]);
+  assert.deepEqual(result.revealed, [true, true, true, true]);
+  assert.ok(result.page >= columns && result.page % columns === 0);
+  assert.deepEqual([result.extended, result.opened, result.all, result.none, result.typing], [[0, 1], [1], 200, 0, 0]);
+  assert.deepEqual(result.renamed, ['/g/006.png']);
+});
+
+test('the keyboard reaches the images of a large gallery that are not rendered', options, () => {
+  const result = runInPage(galleryHtml, async ({ sleep, post, image }) => {
+    post({ type: 'gallery-data', images: Array.from({ length: 3000 }, (_, index) => image(`${String(index).padStart(4, '0')}.png`, 50)), revision: 0 });
+    await sleep(300);
+    const key = (name, init = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...init }));
+    const read = async () => {
+      await sleep(100);
+      const item = document.querySelector('.gallery-item.is-selected');
+      const rect = item?.getBoundingClientRect();
+      return [item?.dataset.name, rect?.top > 0 && rect?.bottom <= window.innerHeight];
+    };
+    key('End');
+    const states = [await read()];
+    for (let step = 0; step < 12; step += 1) {
+      key('ArrowUp');
+      await sleep(20);
+    }
+    states.push((await read())[1]);
+    key('a', { ctrlKey: true });
+    return { states, count: document.getElementById('gallery-selection-count').textContent };
+  });
+  assert.deepEqual(result, { states: [['2999.png', true], true], count: '3000' });
+});
+
+test('images are sorted by dimensions, and by folder when subfolders are displayed', options, () => {
+  const sort = async ({ sleep, post, names, image, search }) => {
+    const images = [['c.png', 30, ''], ['b.png', 10, 'icons'], ['a.png', 20, 'art']]
+      .map(([name, width, folder]) => ({ ...image(name, width), filePath: `/g/${folder}/${name}`, folder }));
+    post({ type: 'gallery-data', images, revision: 0 });
+    await sleep(200);
+    const select = document.getElementById('sort-select');
+    const orders = [...select.options].map(({ value }) => value).filter((value) => ['dimensions', 'folder'].includes(value)).map((value) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+      return [value, names().join()];
+    });
+    const folders = [...document.querySelectorAll('.gallery-folder')].map((element) => element.textContent);
+    search('folder:icon');
+    return { orders, folders, found: names() };
+  };
+  assert.deepEqual(runInPage(galleryHtml, sort), { orders: [['dimensions', 'b.png,a.png,c.png']], folders: [], found: ['b.png'] });
+  assert.deepEqual(runInPage(galleryHtml.replace('data-include-subfolders="false"', 'data-include-subfolders="true"'), sort), {
+    orders: [['dimensions', 'b.png,a.png,c.png'], ['folder', 'c.png,a.png,b.png']], folders: ['', 'art', 'icons'], found: ['b.png']
+  });
+});
+
+test('the thumbnail size is changed with the slider, keeping the images in view', options, () => {
+  for (const count of [300, 3000]) {
+    const html = galleryHtml.replace('<body', `<body data-count="${String(count)}"`);
+    const result = runInPage(html, async ({ sleep, post, image }) => {
+      const total = Number(document.body.dataset.count);
+      post({ type: 'gallery-data', images: Array.from({ length: total }, (_, index) => image(`${String(index).padStart(4, '0')}.png`, 50)), revision: 0 });
+      await sleep(300);
+      post({ type: 'select-image', filePath: '/g/0200.png' });
+      await sleep(300);
+      const slider = document.getElementById('thumbnail-size');
+      const read = async (size) => {
+        slider.value = String(size);
+        slider.dispatchEvent(new Event('input'));
+        await sleep(200);
+        const item = document.querySelector('.gallery-item.is-selected');
+        const rect = item?.getBoundingClientRect();
+        return [item?.querySelector('.gallery-thumb').offsetWidth, rect?.bottom > 0 && rect?.top < window.innerHeight];
+      };
+      return [await read(512), await read(196), await read(300), slider.min, slider.max];
+    });
+    assert.deepEqual(result, [[512, true], [196, true], [300, true], '196', '512']);
+  }
+});
+
+test('the subfolders button asks for another list of images', options, () => {
+  const result = runInPage(galleryHtml, async () => {
+    const button = document.getElementById('subfolders-toggle-button');
+    button.click();
+    return [button.getAttribute('aria-pressed'), sentMessages.find(({ type }) => type === 'set-include-subfolders').value];
+  });
+  assert.deepEqual(result, ['false', true]);
 });
 
 test('structured searches follow metadata updates', options, () => {

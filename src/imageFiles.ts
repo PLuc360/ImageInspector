@@ -65,16 +65,46 @@ export async function getFileVersionInfo(filePath: string): Promise<FileVersionI
 }
 
 /**
- * Scans a folder for supported image files (non-recursive).
+ * Scans a folder for supported image files.
  *
  * @param folderPath Absolute path to the folder.
- * @returns Unsorted list of absolute image file paths found directly in the folder.
+ * @param includeSubfolders Whether to also return the images of the subfolders.
+ * @returns Unsorted list of absolute image file paths.
  */
-export async function scanFolderImages(folderPath: string): Promise<string[]> {
-  const entries = await fs.readdir(folderPath, { withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && isSupportedImage(entry.name))
-    .map((entry) => path.join(folderPath, entry.name));
+export async function scanFolderImages(folderPath: string, includeSubfolders = false): Promise<string[]> {
+  const imagePaths: string[] = [];
+  const pendingFolders = [folderPath];
+  for (let folder = pendingFolders.pop(); folder !== undefined; folder = pendingFolders.pop()) {
+    let entries;
+    try {
+      entries = await fs.readdir(folder, { withFileTypes: true });
+    } catch (error) {
+      if (folder === folderPath) {
+        throw error;
+      }
+      // Ignore a subfolder that is protected, or was just removed.
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (entry.isFile() && isSupportedImage(entry.name)) {
+        imagePaths.push(path.join(folder, entry.name));
+      } else if (includeSubfolders && entry.isDirectory() && !isIgnoredFolder(entry.name)) {
+        pendingFolders.push(path.join(folder, entry.name));
+      }
+    }
+  }
+  return imagePaths;
+}
+
+/**
+ * Indicates whether a subfolder is left out of galleries: hidden folders and installed packages.
+ *
+ * @param folderName Folder name.
+ * @returns True when its images are not displayed.
+ */
+export function isIgnoredFolder(folderName: string): boolean {
+  return folderName.startsWith('.') || folderName === 'node_modules';
 }
 
 /**

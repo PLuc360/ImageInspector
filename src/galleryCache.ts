@@ -16,6 +16,8 @@ export type GalleryImageMeta = {
   thumbUrl?: string;
   filePath: string;
   name: string;
+  /** Subfolder relative to the gallery, empty for its own images. Not persisted: it depends on the gallery. */
+  folder?: string;
   type: string;
   size: number;
   width: number;
@@ -128,7 +130,7 @@ async function readFolderGalleryCache(folderPath: string): Promise<FolderGallery
     const values = await readCacheFile(cacheFilePath) ?? await migrateFolderGalleryCache(folderPath, cacheFilePath);
     for (const [filePath, entry] of values) {
       if (isPersistedGalleryImageCacheEntry(entry)) {
-        cache.set(filePath, entry);
+        cache.set(filePath, fixSwappedDimensions(entry));
       }
     }
   } catch {
@@ -136,6 +138,43 @@ async function readFolderGalleryCache(folderPath: string): Promise<FolderGallery
   }
 
   return cache;
+}
+
+/**
+ * Corrects the dimensions stored by versions before 1.25, which ignored the EXIF orientation.
+ *
+ * The thumbnail is displayed upright, so its shape tells whether the width and height are swapped.
+ *
+ * @param entry Persisted cache entry.
+ * @returns Entry with the dimensions of the displayed image.
+ */
+function fixSwappedDimensions(entry: PersistedGalleryImageCacheEntry): PersistedGalleryImageCacheEntry {
+  const thumbnail = readWebpDimensions(entry.thumbUrl);
+  return thumbnail && (thumbnail.width - thumbnail.height) * (entry.width - entry.height) < 0
+    ? { ...entry, width: entry.height, height: entry.width }
+    : entry;
+}
+
+/**
+ * Reads the dimensions of a lossy WebP thumbnail without decoding it.
+ *
+ * @param dataUri Thumbnail data URI.
+ * @returns Dimensions, or undefined for another format.
+ */
+function readWebpDimensions(dataUri: string): { width: number; height: number } | undefined {
+  const prefix = 'data:image/webp;base64,';
+  if (!dataUri.startsWith(prefix)) {
+    return undefined;
+  }
+
+  const header = Buffer.from(dataUri.slice(prefix.length, prefix.length + 40), 'base64');
+  const chunkType = header.toString('latin1', 12, 16);
+  if (header.length < 30 || (chunkType !== 'VP8 ' && chunkType !== 'VP8X')) {
+    return undefined;
+  }
+  return chunkType === 'VP8 '
+    ? { width: header.readUInt16LE(26) & 0x3FFF, height: header.readUInt16LE(28) & 0x3FFF }
+    : { width: header.readUIntLE(24, 3) + 1, height: header.readUIntLE(27, 3) + 1 };
 }
 
 /**
@@ -163,17 +202,16 @@ async function migrateFolderGalleryCache(folderPath: string, cacheFilePath: stri
 }
 
 /**
- * Updates one cache entry, and schedules one grouped disk write.
+ * Updates one entry in the cache of its folder, and schedules one grouped disk write.
  *
- * @param folderPath Absolute folder path.
  * @param filePath Absolute image file path.
  * @param entry New entry, or null to remove it.
  */
 async function updateFolderGalleryCache(
-  folderPath: string,
   filePath: string,
   entry: PersistedGalleryImageCacheEntry | null
 ): Promise<void> {
+  const folderPath = path.dirname(filePath);
   const cache = await loadFolderGalleryCache(folderPath);
   if (entry) {
     cache.set(filePath, entry);
@@ -205,28 +243,28 @@ async function updateFolderGalleryCache(
 /**
  * Removes one image entry from the persisted folder cache.
  *
- * @param folderPath Absolute folder path.
  * @param filePath Absolute image file path.
  */
-export async function removePersistedGalleryImageMeta(folderPath: string, filePath: string): Promise<void> {
-  await updateFolderGalleryCache(folderPath, filePath, null);
+export async function removePersistedGalleryImageMeta(filePath: string): Promise<void> {
+  await updateFolderGalleryCache(filePath, null);
 }
 
 /**
- * Removes the persisted entries of files that no longer exist in the folder.
+ * Removes the persisted entries of files that no longer exist in a folder and its displayed subfolders.
  *
  * @param folderPath Absolute folder path.
- * @param existingFilePaths Image files currently in the folder.
+ * @param existingFilePaths Image files currently in the gallery.
  */
 export async function prunePersistedGalleryImageMetas(
   folderPath: string,
   existingFilePaths: readonly string[]
 ): Promise<void> {
-  const cache = await loadFolderGalleryCache(folderPath);
   const existingPaths = new Set(existingFilePaths);
-  for (const filePath of Array.from(cache.keys())) {
-    if (!existingPaths.has(filePath)) {
-      await updateFolderGalleryCache(folderPath, filePath, null);
+  for (const cachedFolderPath of new Set([folderPath, ...existingFilePaths.map((filePath) => path.dirname(filePath))])) {
+    for (const filePath of Array.from((await loadFolderGalleryCache(cachedFolderPath)).keys())) {
+      if (!existingPaths.has(filePath)) {
+        await updateFolderGalleryCache(filePath, null);
+      }
     }
   }
 }
@@ -256,17 +294,15 @@ function toGalleryImageMeta(filePath: string, entry: PersistedGalleryImageCacheE
 /**
  * Restores cached gallery metadata when the file version still matches.
  *
- * @param folderPath Absolute folder path.
  * @param filePath Absolute image file path.
  * @param fileVersionInfo Current file version information.
  * @returns Cached gallery metadata when available and still valid.
  */
 export async function getPersistedGalleryImageMeta(
-  folderPath: string,
   filePath: string,
   fileVersionInfo: FileVersionInfo
 ): Promise<GalleryImageMeta | undefined> {
-  const cachedEntry = (await loadFolderGalleryCache(folderPath)).get(filePath);
+  const cachedEntry = (await loadFolderGalleryCache(path.dirname(filePath))).get(filePath);
   if (!cachedEntry || cachedEntry.versionKey !== fileVersionInfo.key) {
     return undefined;
   }
@@ -278,16 +314,14 @@ export async function getPersistedGalleryImageMeta(
 /**
  * Stores one fully resolved gallery metadata entry in the persistent folder cache.
  *
- * @param folderPath Absolute folder path.
  * @param fileVersionInfo Current file version information.
  * @param meta Runtime gallery metadata to persist.
  */
 async function persistGalleryImageMeta(
-  folderPath: string,
   fileVersionInfo: FileVersionInfo,
   meta: GalleryImageMeta
 ): Promise<void> {
-  await updateFolderGalleryCache(folderPath, meta.filePath, {
+  await updateFolderGalleryCache(meta.filePath, {
     versionKey: fileVersionInfo.key,
     name: meta.name,
     type: meta.type,
@@ -324,17 +358,15 @@ export async function loadGalleryFileVersionInfos(imagePaths: readonly string[])
 /**
  * Resolves gallery metadata, preferring the persistent folder cache before recomputing.
  *
- * @param folderPath Absolute folder path.
  * @param filePath Absolute image file path.
  * @param fileVersionInfo Current file version information.
  * @returns Gallery metadata, without dimensions when the image cannot be decoded.
  */
 export async function resolveGalleryImageMeta(
-  folderPath: string,
   filePath: string,
   fileVersionInfo: FileVersionInfo
 ): Promise<GalleryImageMeta> {
-  const persistedMeta = await getPersistedGalleryImageMeta(folderPath, filePath, fileVersionInfo);
+  const persistedMeta = await getPersistedGalleryImageMeta(filePath, fileVersionInfo);
   if (persistedMeta) {
     return persistedMeta;
   }
@@ -373,6 +405,6 @@ export async function resolveGalleryImageMeta(
     sortMtimeMs: fileVersionInfo.mtimeMs
   };
 
-  await persistGalleryImageMeta(folderPath, fileVersionInfo, resolvedMeta);
+  await persistGalleryImageMeta(fileVersionInfo, resolvedMeta);
   return resolvedMeta;
 }

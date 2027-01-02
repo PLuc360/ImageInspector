@@ -246,6 +246,7 @@ export function buildCustomEditorWebview(
     data-comparison="${options?.comparison ? escapeHtml(JSON.stringify(options.comparison)) : ''}"
     data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
     data-preview-background-rgb="${escapeHtml(previewBackgroundRgb)}"
+    data-unsavable-edits="${getUnsavableEdits(details.format)}"
     data-save-edits-to-original-file="${saveEditsToOriginalFile ? 'true' : 'false'}"
     data-can-undo-persisted-edit="${canUndoPersistedEdit ? 'true' : 'false'}"
     data-can-redo-persisted-edit="${canRedoPersistedEdit ? 'true' : 'false'}"
@@ -552,6 +553,19 @@ export function buildCustomEditorWebview(
 }
 
 /**
+ * Lists the edits that cannot be written back to a file format.
+ *
+ * @param format Image format.
+ * @returns Edits disabled while changes are saved to the original file.
+ */
+function getUnsavableEdits(format: string): 'all' | 'crop' | '' {
+  if (format === 'ICO') {
+    return 'all';
+  }
+  return format === 'SVG' ? 'crop' : '';
+}
+
+/**
  * Builds a lightweight loading page shown immediately while the gallery is being prepared.
  *
  * @param webview Target webview instance.
@@ -623,6 +637,7 @@ export function buildFolderGalleryWebview(
   extensionUri: vscode.Uri,
   options?: {
     themeAccentRgb?: string;
+    includeSubfolders?: boolean;
     initialProgress?: {
       active?: boolean;
       completed?: number;
@@ -649,6 +664,8 @@ export function buildFolderGalleryWebview(
   const progressRatio = progressTotal > 0 ? Math.max(0, Math.min(1, progressCompleted / progressTotal)) : 0;
   const progressPercent = Math.round(progressRatio * 100);
   const showInitialProgress = options?.initialProgress?.active === true;
+  const includeSubfolders = options?.includeSubfolders === true;
+  const subfoldersLabel = includeSubfolders ? 'Hide the images of the subfolders' : 'Show the images of the subfolders';
   const headerMarkup = `
     <header class="gallery-header" aria-label="Gallery toolbar">
       <div class="gallery-summary">
@@ -661,6 +678,22 @@ export function buildFolderGalleryWebview(
         </div>
       </div>
       <div class="gallery-toolbar-actions">
+        <button
+          id="subfolders-toggle-button"
+          class="gallery-duplicate-button"
+          type="button"
+          aria-label="${subfoldersLabel}"
+          title="${subfoldersLabel}"
+          aria-pressed="${String(includeSubfolders)}"
+        >
+          <span class="gallery-duplicate-button-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="svg-inline-middle">
+              <path d="M2.5 4.2h3.2l1.2 1.4h4.3v4.6H2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+              <path d="M5 10.2v4.6h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M8.8 12h3.2l1.2 1.4h4.3v3.4H8.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
         <button
           id="duplicate-search-toggle-button"
           class="gallery-duplicate-button"
@@ -714,6 +747,13 @@ export function buildFolderGalleryWebview(
           <span id="gallery-selection-count" class="gallery-delete-button-count" aria-live="polite">0</span>
         </button>
       </div>
+      <input
+        id="thumbnail-size"
+        class="gallery-thumbnail-size"
+        type="range"
+        aria-label="Thumbnail size"
+        title="Thumbnail size (Ctrl/Cmd + wheel)"
+      />
     </header>`;
 
   // The webview script fills the grid, or displays the empty state in it.
@@ -743,6 +783,7 @@ export function buildFolderGalleryWebview(
 </head>
 <body
   data-gallery-id="${escapeHtml(folderPath)}"
+  data-include-subfolders="${String(includeSubfolders)}"
   data-toolbar-green-accent-rgb="${escapeHtml(themeAccentRgb)}"
   style="--toolbar-green-accent-rgb: ${escapeHtml(themeAccentRgb)};"
 >

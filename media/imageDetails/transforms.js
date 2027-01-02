@@ -222,6 +222,27 @@ function mirrorPreviewImageVertically() {
 }
 
 /**
+ * Disables the edits that cannot be saved to the format of the file. They stay available as a
+ * preview when edits are not saved.
+ */
+function updateEditButtonsAvailability() {
+  const unsavableEdits = saveEditsToOriginalFile ? layoutElement?.dataset.unsavableEdits : '';
+  for (const button of [rotateLeftButton, rotateRightButton, mirrorHorizontalButton, mirrorVerticalButton, cropAutoButton]) {
+    if (!button) {
+      continue;
+    }
+
+    const isCrop = button === cropAutoButton;
+    button.dataset.label ??= button.title;
+    const { label } = button.dataset;
+    button.disabled = unsavableEdits === 'all' || (unsavableEdits === 'crop' && isCrop);
+    button.title = button.disabled
+      ? `${label}: cannot be saved to ${isCrop && unsavableEdits === 'crop' ? 'an SVG' : 'an ICO'} file`
+      : label;
+  }
+}
+
+/**
  * Updates undo/redo buttons to reflect local and persisted transform history.
  */
 function updateTransformHistoryButtonsState() {

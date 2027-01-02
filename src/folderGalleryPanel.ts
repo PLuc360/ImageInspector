@@ -35,6 +35,8 @@ import {
 } from './webview';
 
 const NEW_IMAGES_BATCH_SIZE = 48;
+/** Folders whose gallery also displays the subfolders, in the global state. */
+const SUBFOLDER_GALLERIES_KEY = 'galleriesWithSubfolders';
 /** Kept short: an image added while still being written is reloaded by its next change. */
 const FOLDER_CHANGE_DELAY_MS = 50;
 
@@ -51,7 +53,10 @@ export class ImageFolderGalleryPanel {
   private static readonly activePanels = new Map<string, ImageFolderGalleryPanel>();
   private readonly panel: vscode.WebviewPanel;
   private readonly folderUri: vscode.Uri;
+  private readonly context: vscode.ExtensionContext;
   private readonly extensionUri: vscode.Uri;
+  private includeSubfolders: boolean;
+  private folderWatcher: vscode.Disposable | undefined;
   private readonly imageFiles: GalleryImageMeta[];
   private readonly panelDisposables: vscode.Disposable[] = [];
   private readonly duplicatePanel: DuplicatePanel;
@@ -96,11 +101,7 @@ export class ImageFolderGalleryPanel {
     ImageFolderGalleryPanel.activePanels.set(folderPath, instance);
 
     try {
-      instance.panelDisposables.push(watchFolderImages(
-        folderPath,
-        FOLDER_CHANGE_DELAY_MS,
-        (filePaths) => instance.scheduleFolderSync(filePaths)
-      ));
+      instance.watchFolder();
       instance.folderTask = instance.initializeGalleryContent();
       await instance.folderTask;
     } catch (error) {
@@ -142,39 +143,125 @@ export class ImageFolderGalleryPanel {
 
   /**
    * Notifies gallery panels that an image file has been modified.
-   * Updates the thumbnail and metadata in any gallery panel showing the file's folder.
+   * Updates the thumbnail and metadata in any gallery panel showing it.
    *
    * @param changedFilePath Absolute path to the image file that was modified.
    */
   static async notifyImageFileChanged(changedFilePath: string): Promise<void> {
-    await ImageFolderGalleryPanel.activePanels.get(path.dirname(changedFilePath))?.refreshImage(changedFilePath);
+    await Promise.all(ImageFolderGalleryPanel.findGalleries(changedFilePath).map((gallery) => gallery.refreshImage(changedFilePath)));
   }
 
   /**
-   * Selects an image in the gallery of its folder, when this gallery is open.
+   * Selects an image in the open galleries showing it.
    *
    * @param filePath Absolute image file path.
    */
   static selectImage(filePath: string): void {
-    const gallery = ImageFolderGalleryPanel.activePanels.get(path.dirname(filePath));
-    void gallery?.panel.webview.postMessage({ type: 'select-image', filePath });
+    for (const gallery of ImageFolderGalleryPanel.findGalleries(filePath)) {
+      void gallery.panel.webview.postMessage({ type: 'select-image', filePath });
+    }
   }
 
   /**
-   * Deletes an image displayed outside the gallery, and removes it from the gallery of its folder.
+   * Finds the open galleries that can display an image.
+   *
+   * @param filePath Absolute image file path.
+   * @returns Galleries of its folder, or of a parent folder when they include the subfolders.
+   */
+  private static findGalleries(filePath: string): ImageFolderGalleryPanel[] {
+    return Array.from(ImageFolderGalleryPanel.activePanels.values()).filter((gallery) => gallery.coversFile(filePath));
+  }
+
+  /**
+   * Deletes an image displayed outside the gallery, and removes it from a gallery showing it. Other
+   * galleries are updated by their watcher.
    *
    * @param filePath Absolute image file path.
    * @returns True when the file no longer exists.
    */
   static async deleteImage(filePath: string): Promise<boolean> {
-    const gallery = ImageFolderGalleryPanel.activePanels.get(path.dirname(filePath));
-    const image = gallery?.imageFiles.find((candidate) => candidate.filePath === filePath);
-    if (!gallery || !image) {
-      return (await deleteImageFiles([filePath])).length === 0;
+    for (const gallery of ImageFolderGalleryPanel.findGalleries(filePath)) {
+      const image = gallery.imageFiles.find((candidate) => candidate.filePath === filePath);
+      if (image) {
+        return (await gallery.deleteHostImages([image])).length === 0;
+      }
     }
 
-    const failedImages = await gallery.deleteHostImages([image]);
-    return failedImages.length === 0;
+    return (await deleteImageFiles([filePath])).length === 0;
+  }
+
+  /**
+   * Indicates whether a file is in the folder, or in a displayed subfolder.
+   *
+   * @param filePath Absolute image file path.
+   * @returns True when the gallery can display this file.
+   */
+  private coversFile(filePath: string): boolean {
+    const folder = this.getRelativeFolder(filePath);
+    return folder === '' || (this.includeSubfolders && folder !== '..' && !folder.startsWith('../') && !path.isAbsolute(folder));
+  }
+
+  /**
+   * Returns the folder of a file relative to the gallery.
+   *
+   * @param filePath Absolute image file path.
+   * @returns Folder separated by slashes, empty for the gallery folder itself.
+   */
+  private getRelativeFolder(filePath: string): string {
+    return path.relative(this.folderUri.fsPath, path.dirname(filePath)).split(path.sep).join('/');
+  }
+
+  /**
+   * Starts watching the displayed folders, replacing the previous watcher.
+   */
+  private watchFolder(): void {
+    this.folderWatcher?.dispose();
+    this.folderWatcher = watchFolderImages(this.folderUri.fsPath, {
+      delayMs: FOLDER_CHANGE_DELAY_MS,
+      includeSubfolders: this.includeSubfolders,
+      hasImagesIn: (folderPath) => this.imageFiles.some((image) => image.filePath.startsWith(folderPath + path.sep))
+    }, (changedPaths) => this.scheduleFolderSync(changedPaths));
+  }
+
+  /**
+   * Shows or hides the images of the subfolders, and remembers the choice for this folder.
+   *
+   * @param includeSubfolders Whether to display the subfolders.
+   */
+  private async setIncludeSubfolders(includeSubfolders: boolean): Promise<void> {
+    if (includeSubfolders === this.includeSubfolders) {
+      return;
+    }
+
+    this.includeSubfolders = includeSubfolders;
+    this.watchFolder();
+    this.folderTask = this.folderTask
+      .catch(() => {
+        // The initial load reports its own errors.
+      })
+      .then(() => this.initializeGalleryContent())
+      .catch((error) => {
+        void vscode.window.showErrorMessage(getImageLoadErrorMessage(this.folderUri.fsPath, error));
+      });
+
+    const folderPath = this.folderUri.fsPath;
+    const otherFolders = this.context.globalState.get<string[]>(SUBFOLDER_GALLERIES_KEY, [])
+      .filter((candidate) => candidate !== folderPath);
+    await this.context.globalState.update(
+      SUBFOLDER_GALLERIES_KEY,
+      includeSubfolders ? [...otherFolders, folderPath] : otherFolders
+    );
+  }
+
+  /**
+   * Resolves the metadata of one image, completed with its position in the gallery folder.
+   *
+   * @param filePath Absolute image file path.
+   * @param fileVersionInfo Current file version information.
+   * @returns Gallery metadata.
+   */
+  private async loadImage(filePath: string, fileVersionInfo: FileVersionInfo): Promise<GalleryImageMeta> {
+    return { ...await resolveGalleryImageMeta(filePath, fileVersionInfo), folder: this.getRelativeFolder(filePath) };
   }
 
   /**
@@ -211,7 +298,7 @@ export class ImageFolderGalleryPanel {
 
     try {
       const fileVersionInfo = await getFileVersionInfo(filePath);
-      const updatedMeta = await resolveGalleryImageMeta(this.folderUri.fsPath, filePath, fileVersionInfo);
+      const updatedMeta = await this.loadImage(filePath, fileVersionInfo);
 
       const currentIndex = this.imageFiles.findIndex((image) => image.filePath === filePath);
       if (currentIndex === -1 || this.isDisposed) {
@@ -245,9 +332,9 @@ export class ImageFolderGalleryPanel {
         continue;
       }
 
-      const persistedMeta = await getPersistedGalleryImageMeta(this.folderUri.fsPath, filePath, fileVersionInfo);
+      const persistedMeta = await getPersistedGalleryImageMeta(filePath, fileVersionInfo);
       if (persistedMeta) {
-        images.push(persistedMeta);
+        images.push({ ...persistedMeta, folder: this.getRelativeFolder(filePath) });
         continue;
       }
 
@@ -257,6 +344,7 @@ export class ImageFolderGalleryPanel {
         thumbUrl: '',
         filePath,
         name: path.basename(filePath),
+        folder: this.getRelativeFolder(filePath),
         type: 'Loading...',
         size: 0,
         width: 0,
@@ -306,8 +394,7 @@ export class ImageFolderGalleryPanel {
    * @param reportedPaths Images reported as added, modified or removed.
    */
   private async syncWithFolder(reportedPaths: readonly string[]): Promise<void> {
-    const folderPath = this.folderUri.fsPath;
-    const imagePaths = await scanFolderImages(folderPath);
+    const imagePaths = await scanFolderImages(this.folderUri.fsPath, this.includeSubfolders);
     const existingPaths = new Set(imagePaths);
     const imagesByPath = new Map(this.imageFiles.map((image) => [image.filePath, image]));
     let removedPaths = this.imageFiles.map((image) => image.filePath).filter((filePath) => !existingPaths.has(filePath));
@@ -320,7 +407,7 @@ export class ImageFolderGalleryPanel {
         getGalleryMetadataLoadConcurrency(),
         async (filePath) => {
           try {
-            addedImages.push(await resolveGalleryImageMeta(folderPath, filePath, await getFileVersionInfo(filePath)));
+            addedImages.push(await this.loadImage(filePath, await getFileVersionInfo(filePath)));
           } catch {
             // The file disappeared meanwhile.
           }
@@ -378,16 +465,18 @@ export class ImageFolderGalleryPanel {
     this.duplicatePanel.handleImagesChanged();
 
     for (const filePath of removedPaths) {
-      await removePersistedGalleryImageMeta(this.folderUri.fsPath, filePath);
+      await removePersistedGalleryImageMeta(filePath);
     }
   }
 
   /**
-   * Loads the folder images and progressively enriches the gallery metadata.
+   * Loads the folder images and progressively enriches the gallery metadata. Runs again when the
+   * subfolders are shown or hidden.
    */
   private async initializeGalleryContent(): Promise<void> {
     const folderPath = this.folderUri.fsPath;
-    const imagePaths = sortByFileName(await scanFolderImages(folderPath));
+    const imagePaths = sortByFileName(await scanFolderImages(folderPath, this.includeSubfolders))
+      .filter((filePath) => !this.pendingDeletions.has(filePath));
 
     if (this.isDisposed) {
       return;
@@ -396,7 +485,17 @@ export class ImageFolderGalleryPanel {
     await prunePersistedGalleryImageMetas(folderPath, imagePaths);
     const versionInfoByPath = await loadGalleryFileVersionInfos(imagePaths);
     const { images, pendingImagePaths } = await this.createGalleryEntries(imagePaths, versionInfoByPath);
-    this.imageFiles.push(...images);
+    if (this.isDisposed) {
+      return;
+    }
+
+    this.refreshGeneration += 1;
+    this.imagesRevision += 1;
+    this.imageFiles.splice(0, this.imageFiles.length);
+    for (const image of images) {
+      this.imageFiles.push(image);
+    }
+    this.duplicatePanel.handleImagesChanged();
 
     const settings = getImageInspectorSettings();
     this.panel.title = `Gallery: ${path.basename(folderPath)}`;
@@ -407,6 +506,7 @@ export class ImageFolderGalleryPanel {
       this.extensionUri,
       {
         themeAccentRgb: settings.themeAccentRgb,
+        includeSubfolders: this.includeSubfolders,
         initialProgress: {
           active: pendingImagePaths.length > 0,
           completed: images.length - pendingImagePaths.length,
@@ -584,7 +684,7 @@ export class ImageFolderGalleryPanel {
     const failedPaths = new Set(await deleteImageFiles(images.map((image) => image.filePath)));
     for (const { filePath } of images) {
       if (!failedPaths.has(filePath)) {
-        await removePersistedGalleryImageMeta(this.folderUri.fsPath, filePath);
+        await removePersistedGalleryImageMeta(filePath);
       }
     }
 
@@ -606,7 +706,9 @@ export class ImageFolderGalleryPanel {
     restoredPanel?: vscode.WebviewPanel
   ) {
     this.folderUri = folderUri;
+    this.context = context;
     this.extensionUri = context.extensionUri;
+    this.includeSubfolders = context.globalState.get<string[]>(SUBFOLDER_GALLERIES_KEY, []).includes(folderUri.fsPath);
     this.imageFiles = [];
     this.duplicatePanel = new DuplicatePanel({
       folderPath: folderUri.fsPath,
@@ -675,6 +777,7 @@ export class ImageFolderGalleryPanel {
           indexes?: number[];
           mode?: unknown;
           error?: unknown;
+          value?: unknown;
           navigationOrderIndexes?: unknown;
         };
         // Handle explicit gallery data requests from the webview.
@@ -685,11 +788,15 @@ export class ImageFolderGalleryPanel {
           return;
         }
         if (message.type === 'update-navigation-order') {
-          provider.syncGalleryNavigationOrderForFolder(
-            this.folderUri.fsPath,
+          provider.syncGalleryNavigationOrder(
+            (filePath) => this.coversFile(filePath),
             this.imageFiles,
             message.navigationOrderIndexes
           );
+          return;
+        }
+        if (message.type === 'set-include-subfolders') {
+          void this.setIncludeSubfolders(message.value === true);
           return;
         }
         // Handle duplicate panel opening from the gallery toolbar.
@@ -767,6 +874,7 @@ export class ImageFolderGalleryPanel {
     const disposeDisposable = this.panel.onDidDispose(() => {
       this.isDisposed = true;
       this.refreshGeneration += 1;
+      this.folderWatcher?.dispose();
       this.duplicatePanel.dispose();
       ImageFolderGalleryPanel.activePanels.delete(folderUri.fsPath);
       while (this.panelDisposables.length > 0) {

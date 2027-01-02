@@ -4,6 +4,7 @@
  * This module does not depend on the VS Code API so it can be exercised on its own.
  */
 import type { Metadata, Sharp } from 'sharp';
+import { decodeBmp, encodeBmp, isBmpFile } from './bmpFile';
 
 type SharpModule = typeof import('sharp').default;
 
@@ -43,6 +44,20 @@ export async function editRasterImage(
   sourceBuffer: Buffer,
   operation: ImageEditOperation
 ): Promise<Buffer> {
+  if (isBmpFile(sourceBuffer)) {
+    const { pixels, width, height, channels, pixelsPerMeter } = decodeBmp(sourceBuffer);
+    const { data, info } = await applyOperation(sharp(pixels, { raw: { width, height, channels } }), operation)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return encodeBmp({
+      width: info.width,
+      height: info.height,
+      channels,
+      pixels: data,
+      pixelsPerMeter
+    });
+  }
+
   const metadata = await sharp(sourceBuffer).metadata();
   const pageCount = metadata.pages ?? 1;
 

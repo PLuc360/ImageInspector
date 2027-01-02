@@ -107,6 +107,8 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   /** Restores the comparison when a page is rendered again, for example after a saved edit. */
   private readonly comparisonByPanel = new WeakMap<vscode.WebviewPanel, PanelComparison>();
   private readonly galleryNavigationByPanel = new Map<vscode.WebviewPanel, { orderedFilePaths: string[]; currentPosition: number }>();
+  /** Watched folder of each panel. */
+  private readonly folderByPanel = new Map<vscode.WebviewPanel, { folderPath: string; watcher: vscode.Disposable }>();
   private readonly pendingGalleryNavigationByUri = new Map<string, { orderedFilePaths: string[]; currentPosition: number }>();
 
   /**
@@ -156,15 +158,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
         this.galleryNavigationByPanel.delete(webviewPanel);
       }
 
-      webviewPanel.webview.options = {
-        enableScripts: true,
-        localResourceRoots: [
-          vscode.Uri.joinPath(this.context.extensionUri, 'media'),
-          vscode.Uri.file(path.dirname(document.uri.fsPath)),
-          ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? [])
-        ]
-      };
-
+      this.followImageFolder(webviewPanel, document.uri);
       await this.renderPanelContent(webviewPanel, document.uri);
 
       const isNewPanel = !this.openPanels.has(webviewPanel);
@@ -283,15 +277,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
           }
         });
 
-        // Gallery navigation stays in the same folder, so one watcher is enough for the panel.
-        const watcher = watchFolderImages(
-          path.dirname(document.uri.fsPath),
-          FILE_CHANGE_DELAY_MS,
-          () => this.refreshModifiedImage(webviewPanel)
-        );
-
         webviewPanel.onDidDispose(() => {
-          watcher.dispose();
           this.renderedVersionByPanel.delete(webviewPanel);
           this.openPanels.delete(webviewPanel);
           this.galleryNavigationByPanel.delete(webviewPanel);
@@ -303,6 +289,47 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     } catch (err) {
       webviewPanel.webview.html = buildErrorWebview(getImageLoadErrorMessage(document.uri.fsPath, err));
     }
+  }
+
+  /**
+   * Gives a panel access to the folder of its image, and watches this folder. Galleries displaying
+   * subfolders can move a panel from one folder to another.
+   *
+   * @param panel Panel displaying the image.
+   * @param imageUri Image about to be displayed.
+   */
+  private followImageFolder(panel: vscode.WebviewPanel, imageUri: vscode.Uri): void {
+    const folderPath = path.dirname(imageUri.fsPath);
+    const previous = this.folderByPanel.get(panel);
+    if (previous?.folderPath === folderPath) {
+      return;
+    }
+
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.context.extensionUri, 'media'),
+        vscode.Uri.file(folderPath),
+        ...(vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? [])
+      ]
+    };
+
+    if (previous) {
+      previous.watcher.dispose();
+    } else {
+      panel.onDidDispose(() => {
+        this.folderByPanel.get(panel)?.watcher.dispose();
+        this.folderByPanel.delete(panel);
+      });
+    }
+    this.folderByPanel.set(panel, {
+      folderPath,
+      watcher: watchFolderImages(
+        folderPath,
+        { delayMs: FILE_CHANGE_DELAY_MS, includeSubfolders: false, hasImagesIn: () => false },
+        () => this.refreshModifiedImage(panel)
+      )
+    });
   }
 
   /**
@@ -492,6 +519,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     this.comparisonByPanel.delete(panel);
     panel.title = path.basename(imageUri.fsPath);
     ImageFolderGalleryPanel.selectImage(imageUri.fsPath);
+    this.followImageFolder(panel, imageUri);
     await this.renderPanelContent(panel, imageUri);
   }
 
@@ -841,6 +869,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
       this.openPanels.set(panel, primaryImageUri);
       this.comparisonByPanel.delete(panel);
       panel.title = path.basename(primaryImageUri.fsPath);
+      this.followImageFolder(panel, primaryImageUri);
       await this.renderPanelContent(panel, primaryImageUri);
     }
 
@@ -886,14 +915,14 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
   }
 
   /**
-   * Synchronizes navigation order for opened Image Details panels in one folder.
+   * Synchronizes navigation order for opened Image Details panels displaying images of a gallery.
    *
-   * @param folderPath Absolute folder path owning the gallery.
+   * @param isInGallery Tells whether a file belongs to the folders of the gallery.
    * @param imageFiles Current gallery image list.
    * @param navigationOrderIndexes Indexes in current gallery rendered order.
    */
-  syncGalleryNavigationOrderForFolder(
-    folderPath: string,
+  syncGalleryNavigationOrder(
+    isInGallery: (filePath: string) => boolean,
     imageFiles: Array<{ filePath: string }>,
     navigationOrderIndexes: unknown
   ): void {
@@ -915,7 +944,7 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     ));
 
     for (const [panel, openedUri] of this.openPanels.entries()) {
-      if (path.dirname(openedUri.fsPath) !== folderPath) {
+      if (!isInGallery(openedUri.fsPath)) {
         continue;
       }
 
@@ -1053,12 +1082,14 @@ export class ImageDetailsCustomEditorProvider implements vscode.CustomReadonlyEd
     const nextImageUri = comparison.uri;
     comparison.uri = currentImageUri;
     this.openPanels.set(panel, nextImageUri);
+    this.followImageFolder(panel, nextImageUri);
     try {
       await this.renderPanelContent(panel, nextImageUri);
       panel.title = path.basename(nextImageUri.fsPath);
     } catch (error) {
       comparison.uri = nextImageUri;
       this.openPanels.set(panel, currentImageUri);
+      this.followImageFolder(panel, currentImageUri);
       void vscode.window.showErrorMessage(getImageLoadErrorMessage(nextImageUri.fsPath, error));
     }
   }

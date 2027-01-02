@@ -8,12 +8,14 @@
 
   window.vscodeApi = window.vscodeApi || (typeof window.acquireVsCodeApi === 'function' ? window.acquireVsCodeApi() : undefined);
   const galleryId = document.body?.dataset?.galleryId || location.pathname;
+  const includesSubfolders = document.body?.dataset?.includeSubfolders === 'true';
   // Persist the folder path so VS Code can restore this gallery after a restart.
   window.vscodeApi?.setState({ folderPath: galleryId });
   const storageKey = `galleryThumbSize:${galleryId}`;
   const galleryStateKey = `galleryViewState:${galleryId}`;
   window.selectionKey = `gallerySelectedIndexes:${galleryId}`;
   const scrollKey = `galleryScrollY:${galleryId}`;
+  const SORT_KEYS = ['name', 'type', 'size', 'dimensions', 'date', ...(includesSubfolders ? ['folder'] : [])];
   const persistedGalleryState = readPersistedGalleryState();
 
   const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -55,7 +57,6 @@
   })();
   const LAZY_IMAGE_PRELOAD_MARGIN_PX = 1400;
   const EMPTY_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
-  const THUMB_SIZE_CLASS_PREFIX = 'thumb-size-';
   let scheduledRowPreload = 0;
   let scheduledScrollSave = 0;
   let scheduledGalleryRefresh = 0;
@@ -82,6 +83,10 @@
   /** Image to scroll to once the gallery is visible. */
   let pendingRevealPath = '';
   let selectionAnchorIndex = -1;
+  /** Image kept in place while the thumbnail size changes. */
+  let resizeAnchorIndex = -1;
+  /** Last image reached with the keyboard or the mouse, from which the arrow keys move. */
+  let cursorPath = '';
   let lastDeleteSelectionRequestAt = 0;
   let lastScrollAt = 0;
 
@@ -192,12 +197,12 @@
 
   /**
    * Parses one structured search token.
-   * Supported forms include `type:png`, `name:warm`, `width>1000`, and `height<=512`.
+   * Supported forms include `type:png`, `name:warm`, `folder:icons`, `width>1000`, and `height<=512`.
    * @param {string} token Lowercase token to parse.
    * @returns {((img: any) => boolean) | null} A matcher for the token, or null when it is not structured.
    */
   function parseStructuredSearchToken(token) {
-    const fieldMatch = token.match(/^(type|name):(.+)$/i);
+    const fieldMatch = token.match(/^(type|name|folder):(.+)$/i);
     if (fieldMatch) {
       const fieldName = fieldMatch[1].toLowerCase();
       const rawValue = fieldMatch[2].trim().toLowerCase();
@@ -212,6 +217,10 @@
 
       if (fieldName === 'name') {
         return createNameContainsMatcher(rawValue);
+      }
+
+      if (fieldName === 'folder') {
+        return (img) => String(img?.folder ?? '').toLowerCase().includes(rawValue);
       }
     }
 
@@ -300,7 +309,7 @@
       const savedState = JSON.parse(rawState);
       const filterTypes = normalizeTypeFilters(Array.isArray(savedState?.filterTypes) ? savedState.filterTypes : []);
       const searchQuery = normalizeSearchQuery(savedState?.searchQuery);
-      const sort = ['name', 'type', 'size', 'date'].includes(savedState?.sort) ? savedState.sort : 'name';
+      const sort = SORT_KEYS.includes(savedState?.sort) ? savedState.sort : 'name';
       const sortOrder = savedState?.sortOrder === 'desc' ? 'desc' : 'asc';
 
       return { filterTypes, searchQuery, sort, sortOrder };
@@ -396,8 +405,14 @@
       } else if (currentSort === 'size') {
         cmp = (leftSize - rightSize)
           || NAME_COLLATOR.compare(leftName, rightName);
+      } else if (currentSort === 'dimensions') {
+        cmp = (getPixelCount(left.img) - getPixelCount(right.img))
+          || NAME_COLLATOR.compare(leftName, rightName);
       } else if (currentSort === 'date') {
         cmp = (leftDate - rightDate)
+          || NAME_COLLATOR.compare(leftName, rightName);
+      } else if (currentSort === 'folder') {
+        cmp = NAME_COLLATOR.compare(left.img?.folder ?? '', right.img?.folder ?? '')
           || NAME_COLLATOR.compare(leftName, rightName);
       }
 
@@ -405,6 +420,15 @@
     });
 
     return images;
+  }
+
+  /**
+   * Returns the number of pixels of an image.
+   * @param {any} img Gallery image metadata object.
+   * @returns {number} Pixel count, or 0 when unknown.
+   */
+  function getPixelCount(img) {
+    return (Number(img?.width) || 0) * (Number(img?.height) || 0);
   }
 
   /**
@@ -432,10 +456,11 @@
    * Synchronizes the visual selection state with stored indexes.
    */
   function syncSelectionClasses() {
+    const selected = new Set(selectedIndexes);
     document.querySelectorAll('.gallery-item').forEach((el) => {
       if (!(el instanceof HTMLElement)) return;
       const idx = parseInt(el.dataset.index ?? '-1', 10);
-      el.classList.toggle('is-selected', selectedIndexes.includes(idx));
+      el.classList.toggle('is-selected', selected.has(idx));
     });
 
     updateSelectionToolbar();
@@ -446,17 +471,8 @@
    * @returns {number[]} The selected indexes in stable order.
    */
   function getOrderedSelectedIndexes() {
-    const orderedIndexes = [];
-
-    for (const index of selectedIndexes) {
-      if (!Number.isInteger(index) || index < 0 || index >= galleryImages.length || orderedIndexes.includes(index)) {
-        continue;
-      }
-
-      orderedIndexes.push(index);
-    }
-
-    return orderedIndexes;
+    return Array.from(new Set(selectedIndexes))
+      .filter((index) => Number.isInteger(index) && index >= 0 && index < galleryImages.length);
   }
 
   /**
@@ -675,7 +691,8 @@
         <div class="gallery-thumb">
           <img class="${imageClassName}" src="${initialSrc}" data-src="${thumbSrc}" data-loaded="${loadedState}" alt="${escapeHtml(img.name)}" decoding="async" />
         </div>
-        <div class="gallery-label">${escapeHtml(img.name)}</div>
+        <div class="gallery-label" title="${escapeHtml(img.name)}">${escapeHtml(img.name)}</div>
+        ${includesSubfolders ? `<div class="gallery-folder" title="${escapeHtml(img.folder)}">${escapeHtml(img.folder)}</div>` : ''}
         <div class="gallery-meta">
           <span class="meta-type ${badgeClass}">${escapeHtml(typeLabel)}</span>
           <span class="meta-size badge">${sizeVal}</span>
@@ -721,6 +738,13 @@
     const label = item.querySelector('.gallery-label');
     if (label) {
       label.textContent = String(meta?.name ?? '');
+      label.title = label.textContent;
+    }
+
+    const folder = item.querySelector('.gallery-folder');
+    if (folder instanceof HTMLElement) {
+      folder.textContent = String(meta?.folder ?? '');
+      folder.title = folder.textContent;
     }
 
     const image = item.querySelector('.gallery-thumb img');
@@ -1318,6 +1342,7 @@
       syncSelectionClasses();
     }
 
+    cursorPath = filePath;
     pendingRevealPath = filePath;
     if (document.visibilityState === 'visible') {
       scheduleDisplayedImageReveal();
@@ -1697,10 +1722,7 @@
     const grid = document.querySelector('.gallery-grid');
     if (!(grid instanceof HTMLElement)) return;
 
-    for (let size = MIN_THUMB_SIZE; size <= MAX_THUMB_SIZE; size += ZOOM_STEP) {
-      grid.classList.remove(`${THUMB_SIZE_CLASS_PREFIX}${size}`);
-    }
-    grid.classList.add(`${THUMB_SIZE_CLASS_PREFIX}${currentThumbSize}`);
+    grid.style.setProperty('--thumb-size', `${String(currentThumbSize)}px`);
   }
 
   /**
@@ -1850,7 +1872,7 @@
             placeholder="name:warm type:png width>1000"
             spellcheck="false"
             aria-label="Search images with text or structured filters"
-            title="Examples: warm, type:png, name:warm, width>1000, height<=512"
+            title="Examples: warm, type:png, name:warm, width>1000, height<=512${includesSubfolders ? ', folder:icons' : ''}"
           />
         </label>
         <label class="gallery-menu-field gallery-menu-field-select">
@@ -1859,7 +1881,9 @@
             <option value="name">Name</option>
             <option value="type">Type</option>
             <option value="size">Size</option>
+            <option value="dimensions">Dimensions</option>
             <option value="date">Date</option>
+            ${includesSubfolders ? '<option value="folder">Folder</option>' : ''}
           </select>
         </label>
         <label class="gallery-menu-field gallery-menu-field-select">
@@ -2001,6 +2025,7 @@
     const index = parseInt(item.dataset.index ?? '-1', 10);
     if (index < 0) return;
 
+    cursorPath = galleryImages[index]?.filePath ?? '';
     const ctrlPressed = modifiers?.ctrlPressed === true;
     const shiftPressed = modifiers?.shiftPressed === true;
 
@@ -2030,6 +2055,175 @@
       showToolbarClickHalo(item);
     }
     localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+  }
+
+  /**
+   * Replaces the selection, and stores it.
+   * @param {number[]} indexes Gallery indexes to select.
+   * @param {number} anchorIndex Image a range selection starts from.
+   */
+  function setSelection(indexes, anchorIndex) {
+    selectedIndexes = indexes;
+    selectionAnchorIndex = anchorIndex;
+    localStorage.setItem(window.selectionKey, JSON.stringify(selectedIndexes));
+    syncSelectionClasses();
+  }
+
+  /**
+   * Finds the image the keyboard moves from.
+   * @returns {number} Position in the displayed order, or -1 when there is none.
+   */
+  function getCursorPosition() {
+    const cursorPosition = currentRenderedOrderIndexes.findIndex((index) => galleryImages[index]?.filePath === cursorPath);
+    return cursorPosition === -1 && selectedIndexes.length > 0
+      ? currentRenderedOrderIndexes.indexOf(selectedIndexes[selectedIndexes.length - 1])
+      : cursorPosition;
+  }
+
+  /**
+   * Returns the bottom of the toolbar, which stays above the images.
+   * @returns {number} Position in the viewport.
+   */
+  function getHeaderBottom() {
+    return document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+  }
+
+  /**
+   * Computes where a navigation key leads.
+   * @param {string} key Pressed key.
+   * @param {number} position Current position in the displayed order.
+   * @returns {number} New position, equal to the current one when there is no image in this direction.
+   */
+  function getNavigationTarget(key, position) {
+    const items = Array.from(document.querySelectorAll('.gallery-item'));
+    const lastPosition = currentRenderedOrderIndexes.length - 1;
+    const firstTop = items[0].offsetTop;
+    const nextRowStart = items.findIndex((item) => item.offsetTop !== firstTop);
+    const columnCount = nextRowStart === -1 ? items.length : nextRowStart;
+    const rowHeight = nextRowStart === -1 ? items[0].offsetHeight : items[nextRowStart].offsetTop - firstTop;
+    const pageSize = Math.max(1, Math.floor((window.innerHeight - getHeaderBottom()) / rowHeight)) * columnCount;
+    const isOnLastRow = Math.floor(position / columnCount) === Math.floor(lastPosition / columnCount);
+    switch (key) {
+      case 'ArrowLeft':
+        return Math.max(0, position - 1);
+      case 'ArrowRight':
+        return Math.min(lastPosition, position + 1);
+      case 'ArrowUp':
+        return position >= columnCount ? position - columnCount : position;
+      case 'ArrowDown':
+        return isOnLastRow ? position : Math.min(lastPosition, position + columnCount);
+      case 'PageUp':
+        return Math.max(0, position - pageSize);
+      case 'PageDown':
+        return Math.min(lastPosition, position + pageSize);
+      case 'Home':
+        return 0;
+      default:
+        return lastPosition;
+    }
+  }
+
+  /**
+   * Moves the selection with the keyboard.
+   * @param {string} key Arrow key, Page Up, Page Down, Home or End.
+   * @param {boolean} isExtending Whether to select every image from the anchor.
+   */
+  function moveSelection(key, isExtending) {
+    if (currentRenderedOrderIndexes.length === 0) {
+      return;
+    }
+
+    const position = getCursorPosition();
+    let target;
+    if (position === -1 && key !== 'Home' && key !== 'End') {
+      // Start from what the user is looking at.
+      const firstVisibleItem = Array.from(document.querySelectorAll('.gallery-item'))
+        .find((item) => item.getBoundingClientRect().top >= getHeaderBottom());
+      target = Math.max(0, currentRenderedOrderIndexes.indexOf(Number(firstVisibleItem?.dataset.index ?? -1)));
+    } else {
+      target = getNavigationTarget(key, position);
+    }
+
+    const index = currentRenderedOrderIndexes[target];
+    cursorPath = galleryImages[index].filePath;
+    const anchorPosition = isExtending ? currentRenderedOrderIndexes.indexOf(selectionAnchorIndex) : -1;
+    if (anchorPosition === -1) {
+      setSelection([index], index);
+    } else {
+      setSelection(
+        currentRenderedOrderIndexes.slice(Math.min(anchorPosition, target), Math.max(anchorPosition, target) + 1),
+        selectionAnchorIndex
+      );
+    }
+    scrollToItem(index);
+  }
+
+  /**
+   * Scrolls just enough to display an image entirely.
+   * @param {number} index Gallery item index.
+   */
+  function scrollToItem(index) {
+    const findItem = () => document.querySelector(`.gallery-item[data-index="${String(index)}"]`);
+    if (!findItem()) {
+      revealVirtualGalleryIndex(index, 'instant');
+    }
+
+    const margin = 8;
+    const rect = findItem()?.getBoundingClientRect();
+    const top = getHeaderBottom() + margin;
+    if (rect && rect.top < top) {
+      window.scrollBy({ top: rect.top - top, behavior: 'instant' });
+    } else if (rect && rect.bottom > window.innerHeight - margin) {
+      window.scrollBy({ top: Math.min(rect.bottom - window.innerHeight + margin, rect.top - top), behavior: 'instant' });
+    }
+  }
+
+  /**
+   * Opens an image in Image Details.
+   * @param {number} index Gallery item index.
+   */
+  function openImage(index) {
+    window.vscodeApi?.postMessage({ type: 'open-image', index, navigationOrderIndexes: getSortedGalleryIndexes() });
+  }
+
+  /**
+   * Handles the keys that move in the gallery or act on the selection.
+   * @param {KeyboardEvent} event Key press.
+   * @returns {boolean} True when the key was used.
+   */
+  function handleGalleryKey(event) {
+    const { key } = event;
+    const hasControl = event.ctrlKey || event.metaKey;
+    if (hasControl && !event.altKey && !event.shiftKey && key.toLowerCase() === 'a') {
+      setSelection([...currentRenderedOrderIndexes], currentRenderedOrderIndexes[0] ?? -1);
+      return true;
+    }
+    if (hasControl || event.altKey) {
+      return false;
+    }
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(key)) {
+      moveSelection(key, event.shiftKey);
+      return true;
+    }
+    if (key === 'Enter' && selectedIndexes.length > 0 && !(event.target instanceof Element && event.target.closest('button, summary'))) {
+      const cursorIndex = currentRenderedOrderIndexes[getCursorPosition()];
+      openImage(selectedIndexes.includes(cursorIndex) ? cursorIndex : selectedIndexes[0]);
+      return true;
+    }
+    if (key === 'F2' && selectedIndexes.length === 1) {
+      window.vscodeApi?.postMessage({ type: 'rename-image', filePaths: [galleryImages[selectedIndexes[0]].filePath] });
+      return true;
+    }
+    if (key === 'Escape') {
+      const openFilter = document.querySelector('.gallery-type-filter-dropdown[open]');
+      if (openFilter) {
+        openFilter.open = false;
+      } else {
+        setSelection([], -1);
+      }
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2181,6 +2375,24 @@
   window.addEventListener('DOMContentLoaded', () => {
     initializeThemeFromDom();
     refreshGalleryView();
+
+    const thumbSizeSlider = document.getElementById('thumbnail-size');
+    if (thumbSizeSlider instanceof HTMLInputElement) {
+      Object.assign(thumbSizeSlider, { min: MIN_THUMB_SIZE, max: MAX_THUMB_SIZE, step: 1 });
+      updateThumbSizeSlider();
+      thumbSizeSlider.addEventListener('input', () => setThumbSize(Number(thumbSizeSlider.value)));
+      // The arrow keys must move the selection again, instead of the slider.
+      thumbSizeSlider.addEventListener('pointerup', () => thumbSizeSlider.blur());
+    }
+
+    const subfoldersButton = document.getElementById('subfolders-toggle-button');
+    subfoldersButton?.addEventListener('click', () => {
+      showToolbarClickHalo(subfoldersButton);
+      // The page is loaded again with other images: stored indexes and position would be wrong.
+      localStorage.removeItem(window.selectionKey);
+      localStorage.removeItem(scrollKey);
+      window.vscodeApi?.postMessage({ type: 'set-include-subfolders', value: !includesSubfolders });
+    });
 
     const duplicateToggleButton = document.getElementById('duplicate-search-toggle-button');
     if (duplicateToggleButton instanceof HTMLButtonElement) {
@@ -2372,12 +2584,8 @@
     if (index < 0 && selectedIndexes.length > 0) {
       index = selectedIndexes[0];
     }
-    if (index >= 0 && window.vscodeApi) {
-      window.vscodeApi.postMessage({
-        type: 'open-image',
-        index,
-        navigationOrderIndexes: getSortedGalleryIndexes()
-      });
+    if (index >= 0) {
+      openImage(index);
     }
   }, { passive: true });
 
@@ -2423,7 +2631,7 @@
           { label: 'Copy path', run: () => post('copy-image-paths') },
           { label: REVEAL_IMAGE_LABEL, run: () => post('reveal-image') },
           null,
-          { label: 'Rename...', run: () => post('rename-image') },
+          { label: 'Rename...', shortcut: 'F2', run: () => post('rename-image') },
           deleteEntry
         ]);
     }
@@ -2440,7 +2648,7 @@
     if (event.cancelable) {
       event.preventDefault();
     }
-    adjustThumbSize(event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP);
+    setThumbSize(currentThumbSize + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP));
   }
 
   /**
@@ -2501,6 +2709,12 @@
     }
   }, { passive: true });
 
+  document.addEventListener('keydown', (event) => {
+    if (!shouldIgnoreShortcutTarget(event.target) && handleGalleryKey(event)) {
+      event.preventDefault();
+    }
+  });
+
   window.addEventListener('keydown', (event) => {
     if (!isDeleteShortcut(event)) {
       return;
@@ -2525,21 +2739,49 @@
   window.addEventListener('blur', disableWheelZoomListener, { passive: true });
 
   /**
-   * Adjusts the thumbnail size by a given delta.
-   * @param {number} delta Size delta to apply.
+   * Changes the thumbnail size, keeping the same images on screen.
+   * @param {number} size Requested size in pixels.
    */
-  function adjustThumbSize(delta) {
-    currentThumbSize = Math.max(MIN_THUMB_SIZE, Math.min(MAX_THUMB_SIZE, currentThumbSize + delta));
+  function setThumbSize(size) {
+    currentThumbSize = Math.max(MIN_THUMB_SIZE, Math.min(MAX_THUMB_SIZE, size));
     localStorage.setItem(storageKey, String(currentThumbSize));
-    if (virtualGalleryState.enabled) {
-      virtualGalleryState.rowHeight = 0;
-      renderGallery();
-      return;
-    }
+    updateThumbSizeSlider();
+
+    const top = getHeaderBottom();
+    const visibleItems = Array.from(document.querySelectorAll('.gallery-item')).filter((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.bottom > top && rect.top < window.innerHeight;
+    });
+    // Keep the same image across successive steps, otherwise the view would drift.
+    const findItem = (index) => visibleItems.find((item) => Number(item.dataset.index) === index);
+    const keptItem = findItem(resizeAnchorIndex) ?? visibleItems.find((item) => item.classList.contains('is-selected')) ?? visibleItems[0];
+    const keptTop = keptItem?.getBoundingClientRect().top ?? 0;
+    resizeAnchorIndex = Number(keptItem?.dataset.index ?? -1);
 
     applyThumbSizeToGrid();
+    if (virtualGalleryState.enabled) {
+      virtualGalleryState.rowHeight = 0;
+      renderVirtualGalleryWindow(true);
+      if (resizeAnchorIndex >= 0) {
+        revealVirtualGalleryIndex(resizeAnchorIndex, 'instant');
+      }
+    }
+    const resizedItem = document.querySelector(`.gallery-item[data-index="${String(resizeAnchorIndex)}"]`);
+    if (resizedItem) {
+      window.scrollBy({ top: resizedItem.getBoundingClientRect().top - keptTop, behavior: 'instant' });
+    }
     initializeLazyGalleryImages();
     scheduleNearbyRowPreload();
+  }
+
+  /**
+   * Displays the current thumbnail size in the toolbar.
+   */
+  function updateThumbSizeSlider() {
+    const slider = document.getElementById('thumbnail-size');
+    if (slider instanceof HTMLInputElement) {
+      slider.value = String(currentThumbSize);
+    }
   }
 
 })();

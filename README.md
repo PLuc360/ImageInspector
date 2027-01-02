@@ -18,7 +18,7 @@ Image Inspector is a VS Code extension that opens images in a dedicated custom e
 - Automatic refresh of Image Details when the source image file changes
 - Automatic refresh of folder galleries when images are added, modified, renamed or removed
 - User customization options (toolbar position, accent color, loupe settings)
-- Gallery view for browsing images in a folder
+- Gallery view for browsing images in a folder, and its subfolders if needed
 - Search for identical or similar images in a folder, with cleanup of the copies
 
 ## Supported formats
@@ -43,6 +43,7 @@ Compatibility notes:
 
 - tif/tiff/heic/heif files are converted to PNG for webview rendering.
 - HEIC/HEIF decoding depends on native sharp support available on your environment.
+- Edits cannot be saved to ICO files, nor crops to SVG files: the matching buttons are disabled, unless `imageInspector.saveEditsToOriginalFile` is off.
 
 ## Installation
 
@@ -112,6 +113,15 @@ Webview shortcuts:
 - X (held): exchange the compared images
 - Delete (Cmd + Backspace on macOS), or the trash button in the toolbar: move the displayed image to the trash and show the next one
 
+Gallery shortcuts:
+
+- Arrows, Page Up/Down, Home and End: move the selection. Hold Shift to extend it
+- Enter: open the selected image
+- Ctrl/Cmd + A: select all the displayed images. Escape: clear the selection
+- F2: rename the selected image
+- Delete: move the selected images to the trash
+- Ctrl/Cmd + wheel: change the thumbnail size
+
 ## Detailed features
 
 ### Zoom and navigation
@@ -123,6 +133,13 @@ Webview shortcuts:
 - Rectangle-based zoom selection
 - Fit / Reset 100%
 - Anti-aliasing toggle, remembered from one image to the next
+
+### Gallery
+
+- Subfolders button: also display the images of the subfolders, each with its folder. The choice is remembered for each folder. Hidden folders and `node_modules` are ignored
+- Sort by name, type, size, dimensions or date, and by folder when subfolders are displayed
+- Search by name, or with filters such as `type:png`, `width>1000`, `size<50000` (in bytes) or `folder:icons`
+- Thumbnail size slider
 
 ### Context menu
 
@@ -231,7 +248,7 @@ Available user settings:
   - Folder gallery panel (disk cache in src/galleryCache.ts and src/galleryCacheFile.ts, duplicate search in src/duplicatePanel.ts, src/duplicateScan.ts and src/similarImages.ts, change detection in src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Metadata extraction via sharp, EXIF reading, previews and thumbnails
-- src/imageEditing.ts
+- src/imageEditing.ts, src/bmpFile.ts
   - Raster edits (rotate, mirror, crop) preserving quality and metadata
 - src/imageFileActions.ts, media/contextMenu.js
   - File actions and context menu shared by Image Details and the gallery
@@ -342,7 +359,7 @@ Image Inspector est une extension VS Code qui ouvre les images dans un éditeur 
 - Rafraîchissement automatique d'Image Details lors de la modification du fichier image
 - Rafraîchissement automatique des galeries quand des images sont ajoutées, modifiées, renommées ou supprimées
 - Paramètres de personnalisation (position toolbar, couleur d'accent, réglages de loupe)
-- Galerie de navigation pour les images d'un même dossier
+- Galerie de navigation pour les images d'un dossier, et de ses sous-dossiers si besoin
 - Recherche des images identiques ou similaires d'un dossier, avec nettoyage des copies
 
 ## Formats supportés
@@ -367,6 +384,7 @@ Notes de compatibilité:
 
 - Les fichiers tif/tiff/heic/heif sont convertis en PNG pour l'aperçu webview.
 - Le décodage HEIC/HEIF dépend des bibliothèques natives disponibles pour sharp selon l'environnement.
+- Les modifications ne peuvent pas être enregistrées dans un fichier ICO, ni un recadrage dans un fichier SVG: les boutons concernés sont désactivés, sauf si `imageInspector.saveEditsToOriginalFile` est désactivé.
 
 ## Installation
 
@@ -436,6 +454,15 @@ Raccourcis dans le webview:
 - X (maintenu): échanger les images comparées
 - Suppr (Cmd + Retour arrière sur macOS), ou le bouton corbeille de la toolbar: mettre l'image affichée à la corbeille et passer à la suivante
 
+Raccourcis de la galerie:
+
+- Flèches, Page précédente/suivante, Début et Fin: déplacer la sélection. Maintenir Maj pour l'étendre
+- Entrée: ouvrir l'image sélectionnée
+- Ctrl/Cmd + A: sélectionner toutes les images affichées. Échap: vider la sélection
+- F2: renommer l'image sélectionnée
+- Suppr: mettre les images sélectionnées à la corbeille
+- Ctrl/Cmd + molette: changer la taille des miniatures
+
 ## Fonctionnalités détaillées
 
 ### Zoom et navigation
@@ -447,6 +474,13 @@ Raccourcis dans le webview:
 - Zoom de sélection via rectangle
 - Fit / Reset 100%
 - Activation de l'anticrénelage, mémorisée d'une image à l'autre
+
+### Galerie
+
+- Bouton des sous-dossiers: afficher aussi les images des sous-dossiers, avec leur dossier. Le choix est mémorisé pour chaque dossier. Les dossiers cachés et `node_modules` sont ignorés
+- Tri par nom, type, poids, dimensions ou date, et par dossier quand les sous-dossiers sont affichés
+- Recherche par nom, ou avec des filtres comme `type:png`, `width>1000`, `size<50000` (en octets) ou `folder:icons`
+- Curseur de taille des miniatures
 
 ### Menu contextuel
 
@@ -555,7 +589,7 @@ Paramètres utilisateur disponibles:
   - Panneau de galerie d'un dossier (cache disque dans src/galleryCache.ts et src/galleryCacheFile.ts, recherche de doublons dans src/duplicatePanel.ts, src/duplicateScan.ts et src/similarImages.ts, détection des changements dans src/folderWatcher.ts)
 - src/imageDetails.ts, src/exif.ts, src/imageSources.ts
   - Lecture des métadonnées via sharp, lecture EXIF, aperçus et miniatures
-- src/imageEditing.ts
+- src/imageEditing.ts, src/bmpFile.ts
   - Éditions raster (rotation, miroir, recadrage) préservant qualité et métadonnées
 - src/imageFileActions.ts, media/contextMenu.js
   - Actions sur les fichiers et menu contextuel, communs à Image Details et à la galerie

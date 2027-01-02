@@ -116,6 +116,7 @@ function initializeEditPersistenceSettingsFromDom() {
     layoutElement.dataset.canRedoPersistedEdit,
     persistedRedoAvailable
   );
+  updateEditButtonsAvailability();
 }
 
 /**

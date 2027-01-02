@@ -14,6 +14,8 @@ const SIGNATURE_CONCURRENCY = 8;
 /** File of a group, as it was when compared. */
 export interface DuplicateFile {
   name: string;
+  /** Subfolder relative to the gallery, empty for its own files. */
+  folder: string;
   path: string;
   /** Empty for the files that look exactly like the first one. */
   thumbnailSrc: string;
@@ -212,8 +214,8 @@ async function resolveKnownValues<T>(
  * @returns File description.
  */
 function createFile({ image, size }: Candidate, hasThumbnail: boolean): DuplicateFile {
-  const { name, filePath, thumbUrl, mtimeMs, width, height } = image;
-  return { name, path: filePath, thumbnailSrc: hasThumbnail ? thumbUrl ?? '' : '', size, mtimeMs, width, height };
+  const { name, folder = '', filePath, thumbUrl, mtimeMs, width, height } = image;
+  return { name, folder, path: filePath, thumbnailSrc: hasThumbnail ? thumbUrl ?? '' : '', size, mtimeMs, width, height };
 }
 
 /**

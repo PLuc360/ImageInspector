@@ -39,19 +39,21 @@ class Uri {
  * @returns {object} Fake panel, with `posted` messages and a `receive` function.
  */
 function createPanel() {
+  const closeListeners = [];
   const panel = {
     active: true,
     posted: [],
     receive: undefined,
     onDidDispose: (listener) => {
-      panel.close = listener;
+      closeListeners.push(listener);
       return disposable;
     },
+    close: () => closeListeners.forEach((listener) => listener()),
     onDidChangeViewState: () => disposable,
     reveal() {},
     dispose: () => {
       panel.disposed = true;
-      panel.close?.();
+      panel.close();
     },
     webview: {
       cspSource: 'file:',
@@ -80,9 +82,10 @@ function activateExtension(storageDirectory) {
   const vscode = {
     Uri,
     RelativePattern: class RelativePattern {
-      /** @param {Uri} baseUri Watched folder. */
-      constructor(baseUri) {
+      /** @param {Uri} baseUri Watched folder. @param {string} pattern Glob pattern. */
+      constructor(baseUri, pattern) {
         this.baseUri = baseUri;
+        this.pattern = pattern;
       }
     },
     FileSystemError: class FileSystemError extends Error {},
@@ -137,11 +140,12 @@ function activateExtension(storageDirectory) {
     workspace: {
       getConfiguration: () => ({ get: (key, fallback) => state.settings[key] ?? fallback }),
       onDidChangeConfiguration: () => disposable,
-      createFileSystemWatcher: ({ baseUri }) => {
+      createFileSystemWatcher: ({ baseUri, pattern }) => {
         const listeners = [];
         const listen = (listener) => listeners.push(listener);
         const watcher = {
           folderPath: baseUri.fsPath,
+          isRecursive: pattern.startsWith('**'),
           emit: (uri) => listeners.forEach((listener) => listener(uri)),
           onDidCreate: listen,
           onDidChange: () => disposable,
@@ -167,15 +171,20 @@ function activateExtension(storageDirectory) {
     }
   };
 
+  const globalState = new Map();
   const originalLoad = Module._load;
   Module._load = (request, ...rest) => (request === 'vscode' ? vscode : originalLoad(request, ...rest));
   require(path.join(ROOT, 'out', 'extension.js')).activate({
-    subscriptions: [], extensionUri: Uri.file(ROOT), globalStorageUri: Uri.file(storageDirectory)
+    subscriptions: [],
+    extensionUri: Uri.file(ROOT),
+    globalStorageUri: Uri.file(storageDirectory),
+    globalState: { get: (key, fallback) => globalState.get(key) ?? fallback, update: async (key, value) => globalState.set(key, value) }
   });
 
   state.reportFileChange = (filePath) => {
     for (const watcher of state.fileWatchers) {
-      if (watcher.folderPath === path.dirname(filePath)) {
+      if (watcher.folderPath === path.dirname(filePath)
+        || (watcher.isRecursive && filePath.startsWith(watcher.folderPath + path.sep))) {
         watcher.emit(Uri.file(filePath));
       }
     }

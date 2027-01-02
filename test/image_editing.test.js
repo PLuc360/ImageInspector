@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { before, test } = require('node:test');
 const sharp = require('sharp');
+const { decodeBmp, encodeBmp } = require('../out/bmpFile.js');
 const { editRasterImage, isLosslessWebp } = require('../out/imageEditing.js');
 
 const LEFT = { kind: 'rotate', direction: 'left' };
@@ -74,6 +75,66 @@ for (const [name, format, options] of [
     }
   });
 }
+
+/**
+ * Builds a BMP file with the most common header.
+ *
+ * @param {{ width: number, height: number, bits: number, compression?: number, extra?: number[], rows: number[] }} image
+ *   Dimensions, encoding, masks or palette as 32-bit values, and stored bytes.
+ * @returns {Buffer} File content.
+ */
+function createBmp({ width, height, bits, compression = 0, extra = [], rows }) {
+  const header = Buffer.alloc(54 + extra.length * 4);
+  header.write('BM');
+  header.writeUInt32LE(header.length, 10);
+  header.writeUInt32LE(40, 14);
+  header.writeInt32LE(width, 18);
+  header.writeInt32LE(height, 22);
+  header.writeUInt16LE(bits, 28);
+  header.writeUInt32LE(compression, 30);
+  extra.forEach((value, index) => header.writeUInt32LE(value, 54 + index * 4));
+  return Buffer.concat([header, Buffer.from(rows)]);
+}
+
+test('BMP encodings are decoded', () => {
+  const red = [255, 0, 0];
+  const blue = [0, 0, 255];
+  const palette = [0xFF0000, 0x0000FF];
+  const expected = [...red, ...blue, ...blue, ...blue, ...red, ...red];
+  const readPixels = (image) => Array.from(decodeBmp(createBmp({ width: 3, height: 2, ...image })).pixels);
+
+  // Rows are padded to 4 bytes, and stored from bottom to top unless the height is negative.
+  const top = [0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0];
+  const bottom = [255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0];
+  assert.deepEqual(readPixels({ bits: 24, rows: [...bottom, ...top] }), expected);
+  assert.deepEqual(readPixels({ bits: 24, height: -2, rows: [...top, ...bottom] }), expected);
+  // Bottom row: blue, red, red. Top row: red, blue, blue.
+  assert.deepEqual(readPixels({ bits: 1, extra: palette, rows: [0x80, 0, 0, 0, 0x60, 0, 0, 0] }), expected);
+  assert.deepEqual(readPixels({
+    bits: 8, compression: 1, extra: [...palette, ...Array(254).fill(0)], rows: [1, 1, 2, 0, 0, 0, 0, 3, 0, 1, 1, 0, 0, 1]
+  }), expected);
+  assert.deepEqual(readPixels({ bits: 16, compression: 3, extra: [0xF800, 0x7E0, 0x1F], rows: [0x1F, 0, 0, 0xF8, 0, 0xF8, 0, 0, 0, 0xF8, 0x1F, 0, 0x1F, 0, 0, 0] }), expected);
+  assert.throws(() => readPixels({ bits: 24, compression: 4, rows: [] }), /not supported/);
+  assert.throws(() => readPixels({ width: 1e9, bits: 24, rows: [] }), /dimensions/);
+});
+
+test('BMP edits are lossless and keep the format', async () => {
+  for (const channels of [3, 4]) {
+    const { data, info } = await sharp(noise).resize(31, 20).ensureAlpha(0.5).raw().toBuffer({ resolveWithObject: true });
+    const source = { width: info.width, height: info.height, pixelsPerMeter: 3780, channels };
+    source.pixels = channels === 4 ? data : await sharp(data, { raw: info }).removeAlpha().raw().toBuffer();
+    const file = encodeBmp(source);
+    assert.deepEqual(decodeBmp(file), source);
+
+    const rotated = decodeBmp(await edit(file, LEFT));
+    assert.deepEqual([rotated.width, rotated.height, rotated.channels, rotated.pixelsPerMeter], [20, 31, channels, 3780]);
+    for (const [first, second] of [[LEFT, RIGHT], [HORIZONTAL, HORIZONTAL], [VERTICAL, VERTICAL]]) {
+      assert.ok((await edit(await edit(file, first), second)).equals(file));
+    }
+    const cropped = decodeBmp(await edit(file, { kind: 'crop', bounds: { left: 30, top: 19, width: 1, height: 1 } }));
+    assert.ok(cropped.pixels.equals(source.pixels.subarray(-channels)));
+  }
+});
 
 test('16-bit PNG depth is preserved', async () => {
   const source = await sharp(noise).toColourspace('rgb16').png().toBuffer();

@@ -80,6 +80,24 @@ test('the previous disk cache is converted, without missing files', async () => 
   assert.ok(!fs.existsSync(cacheFile.replace('.jsonl', '.json')));
 });
 
+test('the dimensions cached by previous versions are corrected for upright photos', async () => {
+  const folder = path.join(workDirectory, 'photos');
+  const filePath = path.join(folder, 'photo.jpg');
+  fs.mkdirSync(folder);
+  await sharp({ create: { width: 30, height: 20, channels: 3, background: 'red' } }).withMetadata({ orientation: 6 }).jpeg().toFile(filePath);
+  const { size, mtimeMs } = fs.statSync(filePath);
+  const thumbnail = await sharp(filePath).autoOrient().webp().toBuffer();
+  await appendToCacheFile(path.join(path.dirname(cacheFile), `${createHash('sha1').update(folder).digest('hex')}.jsonl`), new Map([[filePath, {
+    versionKey: `${filePath}::${size}::${mtimeMs}`, name: 'photo.jpg', type: 'JPEG', size, width: 30, height: 20,
+    mtimeMs, thumbUrl: `data:image/webp;base64,${thumbnail.toString('base64')}`, sortMtimeMs: mtimeMs
+  }]]));
+
+  const photoPanel = await extension.openGallery(folder);
+  await photoPanel.receive({ type: 'request-gallery-data' });
+  const [{ width, height }] = photoPanel.posted.at(-1).images;
+  assert.deepEqual([width, height], [20, 30]);
+});
+
 test('the disk cache survives truncated writes and stays compact', async () => {
   const file = path.join(workDirectory, 'cache.jsonl');
   assert.equal(await readCacheFile(file), undefined);
@@ -196,4 +214,66 @@ test('a permanent deletion requires a confirmation', async (context) => {
   void panel.receive({ type: 'remove-image', filePaths: [inGallery('c.png')] });
   await waitFor(() => !fs.existsSync(inGallery('c.png')));
   assert.equal(await listNames(), 'd.png,unreadable.png');
+});
+
+test('a gallery can include the subfolders, and remembers it', async () => {
+  const folder = path.join(workDirectory, 'tree');
+  const icon = path.join(ROOT, 'assets', 'icon.png');
+  const add = (...parts) => {
+    const filePath = path.join(folder, ...parts);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.copyFileSync(icon, filePath);
+    return filePath;
+  };
+  ['b.png', 'sub/a.png', 'sub/deep/c.png', 'node_modules/x.png', '.hidden/y.png'].forEach((name) => add(...name.split('/')));
+
+  const treePanel = await extension.openGallery(folder);
+  const list = async () => {
+    await treePanel.receive({ type: 'request-gallery-data' });
+    return treePanel.posted.at(-1).images.map(({ folder: subfolder, name }) => `${subfolder}/${name}`).join();
+  };
+  assert.equal(await list(), '/b.png');
+  assert.match(treePanel.webview.html, /data-include-subfolders="false"/);
+
+  await treePanel.receive({ type: 'set-include-subfolders', value: true });
+  await waitFor(async () => await list() === 'sub/a.png,/b.png,sub/deep/c.png');
+  assert.match(treePanel.webview.html, /data-include-subfolders="true"/);
+
+  // Images and folders changed outside the extension.
+  extension.reportFileChange(add('sub', 'd.png'));
+  await waitFor(async () => (await list()).endsWith(',sub/d.png'));
+  add('moved', 'e.png');
+  extension.reportFileChange(path.join(folder, 'moved'));
+  await waitFor(async () => (await list()).endsWith(',moved/e.png'));
+  const before = treePanel.posted.length;
+  extension.reportFileChange(add('node_modules', 'z.png'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(treePanel.posted.length, before);
+
+  // The viewer follows the image into another folder, and selects it in the gallery.
+  const order = [0, 1, 2, 3, 4];
+  await treePanel.receive({ type: 'open-image', index: 0, navigationOrderIndexes: order });
+  await waitFor(() => extension.openedPanels.at(-1)?.documentPath === path.join(folder, 'sub', 'a.png'));
+  const viewer = extension.openedPanels.at(-1);
+  viewer.receive({ type: 'navigate-gallery-image', direction: 'next' });
+  await waitFor(() => viewer.webview.html.includes('alt="b.png"'));
+  assert.doesNotMatch(/<img id="preview-image"[^>]*>/.exec(viewer.webview.html)[0], /data:/);
+  assert.equal(treePanel.posted.filter(({ type }) => type === 'select-image').at(-1).filePath, path.join(folder, 'b.png'));
+  await sharp({ create: { width: 7, height: 5, channels: 3, background: 'red' } }).png().toFile(path.join(folder, 'b.png'));
+  extension.reportFileChange(path.join(folder, 'b.png'));
+  await waitFor(() => /7 × 5/.test(viewer.webview.html));
+  viewer.close();
+
+  // The choice is kept for the next opening, and the cache of the subfolders when they are hidden.
+  treePanel.close();
+  const reopened = await extension.openGallery(folder);
+  assert.match(reopened.webview.html, /data-include-subfolders="true"/);
+  await reopened.receive({ type: 'set-include-subfolders', value: false });
+  await waitFor(() => reopened.webview.html.includes('data-include-subfolders="false"'));
+  await reopened.receive({ type: 'request-gallery-data' });
+  assert.deepEqual(reopened.posted.at(-1).images.map(({ name }) => name), ['b.png']);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const subfolderCache = path.join(path.dirname(cacheFile), `${createHash('sha1').update(path.join(folder, 'sub')).digest('hex')}.jsonl`);
+  assert.deepEqual(Array.from((await readCacheFile(subfolderCache)).keys(), (file) => path.basename(file)).sort(), ['a.png', 'd.png']);
+  reopened.close();
 });

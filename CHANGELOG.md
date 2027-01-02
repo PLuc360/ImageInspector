@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The name, dimensions and file size of each compared image are displayed above it.
 - A button swaps the two compared images. Holding X does it temporarily, to see the changes blink in place.
 - The N and P keys move to the next and previous difference.
+- The gallery can display the images of the subfolders, with the new button of its toolbar. The choice is remembered for each folder.
+- The gallery can be used with the keyboard: arrows, Page Up/Down, Home and End move the selection, Shift extends it, Enter opens the image, Ctrl/Cmd + A selects everything, Escape clears the selection and F2 renames.
+- The gallery can be sorted by dimensions.
+- A slider in the gallery toolbar sets the thumbnail size.
 
 ### Changed
 - Differences are now detected between images of different sizes, when they have the same proportions.
@@ -17,9 +21,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The automatic centering on a difference now zooms in on it.
 - The opened image is now on the left, or on top, in every comparison mode. It was on the right of the before/after split.
 - The comparison now stays open after a saved rotation, mirror or crop, or a change made by another program.
+- The gallery now keeps the same images in view when the thumbnail size changes.
+- Rotation, mirror and crop are now disabled for the formats they cannot be saved to: ICO files, and SVG files for crops.
 - The comparison toolbar now tells whether the analysis is running, the images are identical, or they cannot be compared, instead of "0/0".
 
 ### Fixed
+- BMP files can now be opened, edited and displayed in the gallery. Most of them showed an error page.
+- The width and height of photos rotated by their EXIF orientation are no longer swapped in the info panel and the gallery.
+- WebP images with an EXIF orientation are now displayed upright.
+- Thumbnails can be made smaller again after reaching their largest size.
 - The before/after images no longer shift after resizing the panel while zoomed in.
 - Transparent images no longer show the other image through them in the before/after split.
 - The frames around the differences no longer disappear on large images at high zoom.

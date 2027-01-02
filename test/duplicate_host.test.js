@@ -246,7 +246,7 @@ test('two images open side by side, without changing the gallery selection', asy
   assert.equal(gallery.posted.length, galleryMessageCount);
 
   // The tab of the first image now displays another one.
-  await extension.provider.syncGalleryNavigationOrderForFolder(galleryDirectory, [{ filePath: first }, { filePath: inGallery('a.png') }], [0, 1]);
+  await extension.provider.syncGalleryNavigationOrder(() => true, [{ filePath: first }, { filePath: inGallery('a.png') }], [0, 1]);
   details.receive({ type: 'navigate-gallery-image', direction: 'next' });
   await waitFor(() => details.webview.html.includes('alt="a.png"'));
   details.posted.length = 0;

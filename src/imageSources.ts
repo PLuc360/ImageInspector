@@ -4,6 +4,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { createImagePipeline } from './bmpFile';
 import { FileCache } from './fileCache';
 import { getDefaultIcoVariantSource, getIcoGalleryItems, toPngDataUri } from './icoFile';
 import { type FileVersionInfo, getFileVersionInfo, getLowercaseExtension } from './imageFiles';
@@ -49,7 +50,7 @@ export async function getGalleryThumbnailSource(
   try {
     const sharp = await getSharp();
     const sharpInput = await fs.readFile(filePath);
-    const thumbnailBuffer = await sharp(sharpInput)
+    const thumbnailBuffer = await createImagePipeline(sharp, sharpInput)
       .rotate()
       .resize({
         width: 320,
@@ -83,7 +84,7 @@ export async function getGalleryThumbnailSource(
  * Resolves the image source displayed by a webview.
  *
  * Files the webview can access are streamed by VS Code. Embedding them as data URIs is kept for
- * formats the browser cannot decode and for files outside the folders allowed for the webview.
+ * images the browser cannot display properly and for files outside the folders allowed for the webview.
  *
  * @param webview Webview displaying the image.
  * @param filePath Absolute file path.
@@ -96,7 +97,8 @@ export async function getWebviewImageSource(
   fileVersionInfo: FileVersionInfo
 ): Promise<string> {
   const extension = getLowercaseExtension(filePath);
-  const needsConversion = ['.tif', '.tiff', '.heic', '.heif'].includes(extension);
+  const needsConversion = ['.tif', '.tiff', '.heic', '.heif'].includes(extension)
+    || (extension === '.webp' && await isWebpRotatedByExif(filePath));
 
   const fileUri = vscode.Uri.file(filePath);
   if (!needsConversion && isAccessibleFromWebview(webview, fileUri)) {
@@ -116,6 +118,29 @@ export async function getWebviewImageSource(
     : `data:${resolveImageMimeTypeFromExtension(extension)};base64,${fileBuffer.toString('base64')}`;
   dataUriCache.set(fileVersionInfo.key, source);
   return source;
+}
+
+/**
+ * Indicates whether a WebP image has an EXIF orientation, which browsers ignore in this format.
+ *
+ * @param filePath Absolute file path.
+ * @returns True when the image must be rotated or mirrored before being displayed.
+ */
+async function isWebpRotatedByExif(filePath: string): Promise<boolean> {
+  const header = Buffer.alloc(21);
+  const file = await fs.open(filePath, 'r');
+  try {
+    await file.read(header, 0, header.length, 0);
+  } finally {
+    await file.close();
+  }
+  // Only the extended format announces EXIF data.
+  if (header.toString('latin1', 12, 16) !== 'VP8X' || (header[20] & 0x08) === 0) {
+    return false;
+  }
+
+  const { orientation = 1, pages = 1 } = await (await getSharp())(await fs.readFile(filePath)).metadata();
+  return orientation > 1 && pages === 1;
 }
 
 /**

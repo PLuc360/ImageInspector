@@ -502,29 +502,10 @@ body.vscode-high-contrast-light {
   gap: 4px;
   align-items: start;
   overflow-anchor: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.gallery-grid.thumb-size-196 { --thumb-size: 196px; }
-.gallery-grid.thumb-size-212 { --thumb-size: 212px; }
-.gallery-grid.thumb-size-228 { --thumb-size: 228px; }
-.gallery-grid.thumb-size-244 { --thumb-size: 244px; }
-.gallery-grid.thumb-size-260 { --thumb-size: 260px; }
-.gallery-grid.thumb-size-276 { --thumb-size: 276px; }
-.gallery-grid.thumb-size-292 { --thumb-size: 292px; }
-.gallery-grid.thumb-size-308 { --thumb-size: 308px; }
-.gallery-grid.thumb-size-324 { --thumb-size: 324px; }
-.gallery-grid.thumb-size-340 { --thumb-size: 340px; }
-.gallery-grid.thumb-size-356 { --thumb-size: 356px; }
-.gallery-grid.thumb-size-372 { --thumb-size: 372px; }
-.gallery-grid.thumb-size-388 { --thumb-size: 388px; }
-.gallery-grid.thumb-size-404 { --thumb-size: 404px; }
-.gallery-grid.thumb-size-420 { --thumb-size: 420px; }
-.gallery-grid.thumb-size-436 { --thumb-size: 436px; }
-.gallery-grid.thumb-size-452 { --thumb-size: 452px; }
-.gallery-grid.thumb-size-468 { --thumb-size: 468px; }
-.gallery-grid.thumb-size-484 { --thumb-size: 484px; }
-.gallery-grid.thumb-size-500 { --thumb-size: 500px; }
-.gallery-grid.thumb-size-512 { --thumb-size: 512px; }
 
 .gallery-item {
   display: flex;
@@ -603,6 +584,54 @@ body.vscode-high-contrast-light {
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.3;
+}
+
+.gallery-folder {
+  max-width: calc(var(--thumb-size, 96px) + 8px);
+  /* Images of the gallery folder keep the line empty, so that all rows have the same height. */
+  min-height: 1.3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9em;
+  line-height: 1.3;
+  opacity: 0.7;
+}
+
+.gallery-thumbnail-size {
+  width: 96px;
+  height: 18px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gallery-thumbnail-size:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+.gallery-thumbnail-size::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(var(--toolbar-green-accent-rgb), 0.75);
+}
+
+.gallery-thumbnail-size::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 1px solid rgba(var(--toolbar-green-accent-rgb), 0.9);
+  border-radius: 50%;
+  background: var(--vscode-editor-background);
+  box-shadow: 0 0 0 2px rgba(var(--toolbar-green-accent-rgb), 0.28);
+}
+
+.gallery-thumbnail-size:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(var(--toolbar-green-accent-rgb), 0.32);
 }
 
 .gallery-loading {
